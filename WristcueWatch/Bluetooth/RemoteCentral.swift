@@ -98,6 +98,10 @@ final class RemoteCentral: NSObject, ObservableObject {
 
     private enum GATT {
         static let service = CBUUID(string: WristcueProtocol.serviceUUID)
+        /// Some Windows drivers only advertise 16-bit service UUIDs; the PC then offers
+        /// the same characteristics under this one.
+        static let shortService = CBUUID(string: WristcueProtocol.shortServiceUUID)
+        static let services = [service, shortService]
         static let info = CBUUID(string: WristcueProtocol.infoUUID)
         static let rx = CBUUID(string: WristcueProtocol.rxUUID)
         static let tx = CBUUID(string: WristcueProtocol.txUUID)
@@ -219,7 +223,7 @@ final class RemoteCentral: NSObject, ObservableObject {
     private func scan() {
         guard let central, isPoweredOn, !central.isScanning else { return }
         ignored.removeAll()
-        central.scanForPeripherals(withServices: [GATT.service], options: nil)
+        central.scanForPeripherals(withServices: GATT.services, options: nil)
         diagnostics.add(pairing != nil ? "scanning for PCs to pair" : "scanning for \(current?.name ?? "PC")")
     }
 
@@ -759,7 +763,7 @@ extension RemoteCentral: CBCentralManagerDelegate {
             central.cancelPeripheralConnection(peripheral)
             return
         }
-        peripheral.discoverServices([GATT.service])
+        peripheral.discoverServices(GATT.services)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -797,7 +801,7 @@ extension RemoteCentral: CBCentralManagerDelegate {
 
 extension RemoteCentral: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard let service = peripheral.services?.first(where: { $0.uuid == GATT.service }) else {
+        guard let service = peripheral.services?.first(where: { GATT.services.contains($0.uuid) }) else {
             if let link = links[peripheral.identifier] {
                 ignore(link)
             }

@@ -202,7 +202,15 @@ impl Controller {
     fn start_bluetooth(&mut self) {
         self.ble = None;
         self.update_ui(|ui| ui.ble = BleState::Starting);
-        let spec = ServiceSpec { service: uuids::SERVICE, info: uuids::INFO, rx: uuids::RX, tx: uuids::TX, local_name: Some("Slidecue"), diagnostic: false };
+        let spec = ServiceSpec {
+            service: uuids::SERVICE,
+            short_service: Some(uuids::SHORT_SERVICE),
+            info: uuids::INFO,
+            rx: uuids::RX,
+            tx: uuids::TX,
+            local_name: Some("Slidecue"),
+            diagnostic: false,
+        };
         match Peripheral::start(spec, self.info.clone(), self.events_tx.clone()) {
             Ok(peripheral) => {
                 self.ble = Some(peripheral);

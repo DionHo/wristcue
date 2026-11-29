@@ -15,6 +15,7 @@ use wristcue_ble::{adapter_status, uuid_string, BleEvent, InfoValue, Peripheral,
 
 const SPEC: ServiceSpec = ServiceSpec {
     service: 0xD5B8E34B_30D4_4B2F_ADD0_6EC11AEC7513,
+    short_service: Some(0x0000D5B8_0000_1000_8000_00805F9B34FB),
     info: 0xD5B8E34C_30D4_4B2F_ADD0_6EC11AEC7513,
     rx: 0xD5B8E34D_30D4_4B2F_ADD0_6EC11AEC7513,
     tx: 0xD5B8E34E_30D4_4B2F_ADD0_6EC11AEC7513,
@@ -59,6 +60,9 @@ fn run(started: Instant) -> i32 {
     }
 
     println!("\nService:          {}", uuid_string(SPEC.service));
+    if let Some(short) = SPEC.short_service {
+        println!("  fallback:       {} (16-bit form, for drivers that refuse the long one)", uuid_string(short));
+    }
     println!("  info (read):    {}", uuid_string(SPEC.info));
     println!("  rx (write):     {}", uuid_string(SPEC.rx));
     println!("  tx (notify):    {}", uuid_string(SPEC.tx));
@@ -78,9 +82,9 @@ fn run(started: Instant) -> i32 {
         }
     };
     println!("\nGATT server registered. Waiting for clients …");
-    println!("If Windows aborts the advertising, the probe rebuilds the service and tries");
-    println!("other ways to advertise every few seconds; leave it running for a minute.");
-    println!("Test: nRF Connect › Scanner › filter for the service › Connect › read info,");
+    println!("The probe first tries every way to advertise for a few seconds each and lists");
+    println!("how each fared (about half a minute), then keeps the first one that worked.");
+    println!("Test: nRF Connect › Scanner › the PC with service D5B8E34B-… or D5B8 › Connect › read info,");
     println!("subscribe to tx, write some bytes to rx: they come back as a notification.\n");
 
     let (stop_tx, stop) = mpsc::channel();

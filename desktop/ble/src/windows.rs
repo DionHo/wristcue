@@ -52,7 +52,7 @@ impl WinPeripheral {
                 unsafe {
                     let _ = RoInitialize(RO_INIT_MULTITHREADED);
                 }
-                let variants = Variant::list(spec.diagnostic);
+                let variants = Variant::list(&spec);
                 match Service::create(spec, info.clone(), events.clone(), worker_limits.clone(), variants[0]) {
                     Ok(service) => {
                         let _ = ready_tx.send(Ok(()));
@@ -113,40 +113,62 @@ impl Drop for Service {
 enum Variant {
     /// Connectable and discoverable: the service UUID is advertised. What the watch needs.
     ConnectableDiscoverable,
-    /// The same as Bluetooth 5 extended advertising (1M secondary PHY, Windows 11). Some
-    /// controllers refuse legacy connectable advertising but take the extended kind; the
-    /// watch (Bluetooth 5.3) can scan for it.
+    /// The same service under its 16-bit fallback UUID. The MediaTek MT7922 driver
+    /// (24.34.2.208) aborts every advertisement with our 128-bit UUID at once but starts
+    /// this one; the watch scans for both UUIDs.
+    ShortUuid,
+    /// Bluetooth 5 extended advertising (1M secondary PHY, Windows 11). Some controllers
+    /// refuse legacy connectable advertising but take the extended kind; the watch
+    /// (Bluetooth 5.3) can scan for it.
     ConnectableDiscoverableExtended,
-    /// `StartAdvertising()` with Windows' defaults.
-    Default,
-    /// Connectable without the UUID: diagnostic only (the probe).
-    ConnectableOnly,
     /// Diagnostic only: our characteristics under the standard 16-bit Heart Rate service
-    /// UUID, as Microsoft's Bluetooth LE Explorer advertises it. If this starts where the
-    /// 128-bit UUID aborts, the driver chokes on the longer advertisement, not on the
-    /// unpackaged process.
+    /// UUID, as Microsoft's Bluetooth LE Explorer advertises it. The reference that is
+    /// known to start where the 128-bit UUID aborts.
     HeartRateUuid,
+    /// Diagnostic only: `StartAdvertising()` with Windows' defaults (not discoverable).
+    Default,
+    /// Diagnostic only: connectable without the UUID.
+    ConnectableOnly,
 }
 
 /// The Bluetooth SIG Heart Rate service (0x180D) as a full 128-bit UUID.
 const HEART_RATE_SERVICE: u128 = 0x0000180D_0000_1000_8000_00805F9B34FB;
 
 impl Variant {
-    fn list(diagnostic: bool) -> &'static [Variant] {
-        if diagnostic {
-            &[Variant::ConnectableDiscoverable, Variant::HeartRateUuid, Variant::ConnectableDiscoverableExtended, Variant::Default, Variant::ConnectableOnly]
+    /// The order in which they are tried. The app only uses the ones the watch can find:
+    /// it scans for the service UUIDs, so an advertisement without one is useless.
+    fn list(spec: &ServiceSpec) -> Vec<Variant> {
+        let all: &[Variant] = if spec.diagnostic {
+            &[
+                Variant::ConnectableDiscoverable,
+                Variant::ShortUuid,
+                Variant::ConnectableDiscoverableExtended,
+                Variant::HeartRateUuid,
+                Variant::Default,
+                Variant::ConnectableOnly,
+            ]
         } else {
-            &[Variant::ConnectableDiscoverable, Variant::ConnectableDiscoverableExtended, Variant::Default]
+            &[Variant::ConnectableDiscoverable, Variant::ShortUuid, Variant::ConnectableDiscoverableExtended]
+        };
+        all.iter().copied().filter(|v| *v != Variant::ShortUuid || spec.short_service.is_some()).collect()
+    }
+
+    fn service_uuid(self, spec: &ServiceSpec) -> u128 {
+        match self {
+            Variant::ShortUuid => spec.short_service.unwrap_or(spec.service),
+            Variant::HeartRateUuid => HEART_RATE_SERVICE,
+            _ => spec.service,
         }
     }
 
     fn describe(self) -> &'static str {
         match self {
-            Variant::ConnectableDiscoverable => "connectable + discoverable (service UUID advertised)",
+            Variant::ConnectableDiscoverable => "connectable + discoverable (128-bit service UUID advertised)",
+            Variant::ShortUuid => "connectable + discoverable with the 16-bit fallback UUID",
             Variant::ConnectableDiscoverableExtended => "connectable + discoverable, extended advertising (Bluetooth 5)",
-            Variant::Default => "Windows defaults",
-            Variant::ConnectableOnly => "connectable only, without service UUID (diagnostic)",
             Variant::HeartRateUuid => "connectable + discoverable with the 16-bit Heart Rate UUID like LE Explorer (diagnostic)",
+            Variant::Default => "Windows defaults (diagnostic)",
+            Variant::ConnectableOnly => "connectable only, without service UUID (diagnostic)",
         }
     }
 }
@@ -155,6 +177,14 @@ impl Variant {
 /// for this long counts.
 const GRACE: Duration = Duration::from_secs(3);
 
+/// How long the probe's survey gives each variant before it notes the status.
+const SURVEY_HOLD: Duration = Duration::from_secs(5);
+
+fn is_running(status: Option<GattServiceProviderAdvertisementStatus>) -> bool {
+    status == Some(GattServiceProviderAdvertisementStatus::Started)
+        || status == Some(GattServiceProviderAdvertisementStatus::StartedWithoutAllAdvertisementData)
+}
+
 /// Owns the service on the worker thread: forwards notifications, watches the advertising
 /// status and, while it stays aborted, rebuilds the service with the next variant.
 struct Worker {
@@ -162,37 +192,107 @@ struct Worker {
     info: InfoValue,
     events: Sender<BleEvent>,
     limits: Arc<Mutex<HashMap<ClientId, usize>>>,
-    variants: &'static [Variant],
+    variants: Vec<Variant>,
     service: Option<Service>,
 }
 
+/// The owner dropped the peripheral.
+struct Stopped;
+
 impl Worker {
+    fn log(&self, text: String) {
+        let _ = self.events.send(BleEvent::Log(text));
+    }
+
+    /// Waits up to `timeout` for a command and handles it.
+    fn handle(&self, commands: &mpsc::Receiver<Command>, timeout: Duration) -> Result<(), Stopped> {
+        match commands.recv_timeout(timeout) {
+            Ok(Command::Notify(client, data)) => {
+                if let Some(service) = &self.service {
+                    if let Err(e) = service.notify(&client, &data) {
+                        let _ = self.events.send(BleEvent::Error(BleError::Other(format!("notification: {e}"))));
+                    }
+                }
+                Ok(())
+            }
+            Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => Err(Stopped),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
+        }
+    }
+
+    /// Replaces the service with one advertised the given way.
+    fn rebuild(&mut self, variant: Variant) {
+        self.service = None; // stop and release before registering a UUID again
+        match Service::create(self.spec, self.info.clone(), self.events.clone(), self.limits.clone(), variant) {
+            Ok(service) => self.service = Some(service),
+            Err(e) => self.log(format!("rebuild failed: {e}")),
+        }
+    }
+
+    fn status(&self) -> Option<GattServiceProviderAdvertisementStatus> {
+        self.service.as_ref().map(Service::status)
+    }
+
     fn run(&mut self, commands: mpsc::Receiver<Command>) {
-        let mut attempt = 0usize;
+        let _ = self.advertise(&commands);
+        self.service = None;
+        let _ = self.events.send(BleEvent::Advertising(AdvertisingState::Stopped));
+    }
+
+    fn advertise(&mut self, commands: &mpsc::Receiver<Command>) -> Result<(), Stopped> {
+        let first = if self.spec.diagnostic { self.survey(commands)? } else { 0 };
+        self.watch(commands, first)
+    }
+
+    /// Probe only: tries every variant for a few seconds and logs how each fared, so one
+    /// run shows the whole picture. Leaves the first variant that started in place and
+    /// returns its index.
+    fn survey(&mut self, commands: &mpsc::Receiver<Command>) -> Result<usize, Stopped> {
+        let count = self.variants.len();
+        self.log(format!("trying all {count} ways to advertise, {} s each", SURVEY_HOLD.as_secs()));
+        let mut results = Vec::new();
+        for index in 0..count {
+            let variant = self.variants[index];
+            if index > 0 {
+                self.rebuild(variant);
+            }
+            let since = Instant::now();
+            while since.elapsed() < SURVEY_HOLD {
+                self.handle(commands, Duration::from_millis(250))?;
+            }
+            let status = self.status();
+            results.push(is_running(status));
+            self.log(format!("RESULT {}/{count}: {} – {}", index + 1, status.map(status_name).unwrap_or("no service"), variant.describe()));
+        }
+        let Some(first) = results.iter().position(|ok| *ok) else {
+            self.log("none of them started; retrying in turn".into());
+            self.rebuild(self.variants[0]);
+            return Ok(0);
+        };
+        self.log(format!("keeping: {}", self.variants[first].describe()));
+        self.rebuild(self.variants[first]);
+        Ok(first)
+    }
+
+    /// Reports the advertising state and, while it is not running, rebuilds the service
+    /// with the next variant, for as long as the owner keeps the peripheral.
+    fn watch(&mut self, commands: &mpsc::Receiver<Command>, first: usize) -> Result<(), Stopped> {
+        let mut index = first;
+        let mut rebuilds = 0usize;
         let mut since = Instant::now();
         let mut reported: Option<AdvertisingState> = None;
         loop {
-            match commands.recv_timeout(Duration::from_millis(500)) {
-                Ok(Command::Notify(client, data)) => {
-                    if let Some(service) = &self.service {
-                        if let Err(e) = service.notify(&client, &data) {
-                            let _ = self.events.send(BleEvent::Error(BleError::Other(format!("notification: {e}"))));
-                        }
-                    }
-                }
-                Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
+            self.handle(commands, Duration::from_millis(500))?;
 
-            let status = self.service.as_ref().map(Service::status);
-            let state = match status {
-                Some(s) if s == GattServiceProviderAdvertisementStatus::Started => Some(AdvertisingState::Started),
-                Some(s) if s == GattServiceProviderAdvertisementStatus::StartedWithoutAllAdvertisementData => Some(AdvertisingState::StartedPartially),
-                _ => None,
-            };
-            if let Some(state) = state {
+            let status = self.status();
+            if is_running(status) {
+                let state = if status == Some(GattServiceProviderAdvertisementStatus::Started) {
+                    AdvertisingState::Started
+                } else {
+                    AdvertisingState::StartedPartially
+                };
                 if reported.as_ref() != Some(&state) {
-                    let _ = self.events.send(BleEvent::Log(format!("advertising runs ({})", self.variants[attempt % self.variants.len()].describe())));
+                    self.log(format!("advertising runs ({})", self.variants[index].describe()));
                     let _ = self.events.send(BleEvent::Advertising(state.clone()));
                     reported = Some(state);
                 }
@@ -201,32 +301,25 @@ impl Worker {
             if since.elapsed() < GRACE {
                 continue;
             }
-            if !matches!(reported, Some(AdvertisingState::Aborted(_))) {
-                let name = status.map(status_name).unwrap_or("no service");
-                let reason = format!("advertising {name} after {} attempt(s)", attempt + 1);
+            let name = status.map(status_name).unwrap_or("no service");
+            // Only once every variant had its turn: on a driver that refuses the first, the
+            // fallback usually starts seconds later, and the window should not flash a warning.
+            if rebuilds + 1 >= self.variants.len() && !matches!(reported, Some(AdvertisingState::Aborted(_))) {
+                let reason = format!("advertising {name} after {} attempt(s)", rebuilds + 1);
                 let _ = self.events.send(BleEvent::Advertising(AdvertisingState::Aborted(reason.clone())));
                 reported = Some(AdvertisingState::Aborted(reason));
             }
-            // Retry quickly a few times, then slowly, for as long as the app runs.
-            let interval = if attempt < 6 { Duration::from_secs(4) } else { Duration::from_secs(20) };
+            // Retry quickly a few times, then slowly.
+            let interval = if rebuilds < 6 { Duration::from_secs(4) } else { Duration::from_secs(20) };
             if since.elapsed() < interval {
                 continue;
             }
-            let name = status.map(status_name).unwrap_or("no service");
-            attempt += 1;
+            rebuilds += 1;
+            index = (index + 1) % self.variants.len();
             since = Instant::now();
-            let variant = self.variants[attempt % self.variants.len()];
-            let _ = self.events.send(BleEvent::Log(format!("status: {name}; rebuilding the service, attempt {}", attempt + 1)));
-            self.service = None; // stop and release before registering the UUID again
-            match Service::create(self.spec, self.info.clone(), self.events.clone(), self.limits.clone(), variant) {
-                Ok(service) => self.service = Some(service),
-                Err(e) => {
-                    let _ = self.events.send(BleEvent::Log(format!("rebuild failed: {e}")));
-                }
-            }
+            self.log(format!("status: {name}; rebuilding the service, attempt {}", rebuilds + 1));
+            self.rebuild(self.variants[index]);
         }
-        self.service = None;
-        let _ = self.events.send(BleEvent::Advertising(AdvertisingState::Stopped));
     }
 }
 
@@ -249,8 +342,7 @@ impl Service {
             return Err(BleError::PoweredOff);
         }
 
-        let service_uuid = if variant == Variant::HeartRateUuid { HEART_RATE_SERVICE } else { spec.service };
-        let result = GattServiceProvider::CreateAsync(GUID::from_u128(service_uuid))
+        let result = GattServiceProvider::CreateAsync(GUID::from_u128(variant.service_uuid(&spec)))
             .and_then(|op| op.join())
             .map_err(winrt)?;
         check(result.Error().map_err(winrt)?)?;
@@ -358,7 +450,11 @@ impl Service {
 
         let _ = events.send(BleEvent::Log(format!("starting advertising: {}", variant.describe())));
         match variant {
-            Variant::ConnectableDiscoverable | Variant::ConnectableDiscoverableExtended | Variant::ConnectableOnly | Variant::HeartRateUuid => {
+            Variant::ConnectableDiscoverable
+            | Variant::ShortUuid
+            | Variant::ConnectableDiscoverableExtended
+            | Variant::ConnectableOnly
+            | Variant::HeartRateUuid => {
                 let params = GattServiceProviderAdvertisingParameters::new().map_err(winrt)?;
                 // Both must be set for the watch: only a connectable, discoverable provider
                 // puts the service UUID into the advertisement, and the watch scans for it.

@@ -13,6 +13,7 @@ that needs no admin rights and turns commands into key presses or pointer input.
 | Topic | Decision |
 |---|---|
 | Transport | BLE directly: PC = peripheral (GATT server), watch = central. No iPhone relay, no Wi-Fi. watchOS cannot advertise, so the roles can't be swapped. |
+| Advertising on Windows | 128-bit service UUID first; if the driver keeps aborting, the same service under the 16-bit fallback UUID `D5B8`, then extended advertising. The watch scans for both UUIDs (found on the owner's MediaTek MT7922, 2026-11-29). |
 | PC targets | Windows 10 (1703+) / 11; Ubuntu 24.04 Wayland, X11 too. macOS later; the BLE and input layers are traits so a backend can be added. |
 | PC app | Rust, egui + tray-icon, one portable file (`Slidecue.exe`, `Slidecue.AppImage`); no installer, service or driver. |
 | Watch app | watchOS 26+, SwiftUI, Swift 5 mode; minimal iOS host app only so TestFlight accepts the package. |

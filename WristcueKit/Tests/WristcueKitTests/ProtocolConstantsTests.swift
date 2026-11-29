@@ -12,4 +12,10 @@ final class ProtocolConstantsTests: XCTestCase {
         }
         XCTAssertNotNil(UUID(uuidString: WristcueProtocol.serviceUUID))
     }
+
+    /// The fallback is the 16-bit form CoreBluetooth and Windows both accept.
+    func testShortServiceUUIDIsSixteenBits() {
+        XCTAssertEqual(WristcueProtocol.shortServiceUUID.count, 4)
+        XCTAssertNotNil(UInt16(WristcueProtocol.shortServiceUUID, radix: 16))
+    }
 }

@@ -13,6 +13,7 @@ swift-crypto, RustCrypto / dalek).
 | | UUID | Properties | Content |
 |---|---|---|---|
 | Service | `D5B8E34B-30D4-4B2F-ADD0-6EC11AEC7513` | primary, advertised | |
+| Service (fallback) | `D5B8` (16-bit: `0000D5B8-0000-1000-8000-00805F9B34FB`) | primary, advertised | Windows only, instead of the above |
 | info | `D5B8E34C-…` | read | version, flags, PC id, PC name |
 | rx | `D5B8E34D-…` | write, write without response | frames from the watch |
 | tx | `D5B8E34E-…` | notify | frames from the PC |
@@ -20,6 +21,14 @@ swift-crypto, RustCrypto / dalek).
 All characteristics are unprotected ("plain"): BLE bonding would make iOS and Windows show
 pairing dialogs; authentication is done below. Windows advertises its own Bluetooth name and
 a new random address on every start, so the watch recognises a PC by the PC id in `info`.
+
+Some Windows drivers abort every connectable advertisement that carries a 128-bit service
+UUID but start one with a 16-bit UUID (MediaTek MT7922, see `docs/RESEARCH.md`). The Windows
+companion then registers the same characteristics under the fallback service `D5B8` instead;
+it never offers both at once. `0xD5B8` is not assigned by the Bluetooth SIG (taken from the
+first bytes of the long UUID, far from every assigned block), so the watch scans for both
+service UUIDs and only accepts a peripheral that has all three characteristics and a valid
+`info` value.
 
 **info:** `01 | flags (bit 0 = pairing open) | pc_id (8) | name_len (1) | name (≤ 40 bytes UTF-8)`.
 

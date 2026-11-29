@@ -71,24 +71,23 @@ before editing. Swift language mode 5.
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository). Everything below is built and
   green in CI; nothing has run on the owner's watch or PCs yet.
-- Watch app 0.2.0: pairing, session, slides, mouse pad, computers/settings, tips,
+- Watch app 0.2.1: pairing, session, slides, mouse pad, computers/settings, tips,
   diagnostics, complication; screenshots from the simulator's demo mode in `docs/screenshots/`.
 - PC app: pairing UI, sessions, input on all three backends, tray, autostart, key store.
   Screenshots of the window (demo mode) in `docs/screenshots/pc-*.png`.
 - Protocol: Python reference, Rust and Swift agree byte for byte (`fixtures/protocol`).
   Should be reviewed by someone else before real use.
-- First probe run on the owner's Windows PC (2026-11-29): adapter reports the peripheral
-  role, the unpackaged GATT server registers without admin rights, but advertising goes
-  straight to Aborted with BluetoothError Success. Known with some Intel drivers (sometimes
-  transient: Aborted, then Started). The Windows backend now judges the status only after
-  3 s and rebuilds the service with another advertising variant while it stays aborted;
-  the probe also tries a variant without the service UUID (diagnostic). Second and third
-  runs: adapter is a MediaTek MT7922 (AMD RZ616), driver 24.34.2.208 of 2024-01-19,
-  Windows 11 build 26200; plain non-connectable advertising (BluetoothLEAdvertisementPublisher)
-  starts, but every connectable GattServiceProvider variant aborts or stays "created".
-  Added an extended-advertising variant (1M secondary PHY). Next: owner checks Microsoft's
-  Bluetooth LE Explorer (Virtual Peripheral) on the same PC; if that fails too, it's the
-  driver/chip: driver update or a USB Bluetooth 5 adapter (e.g. Realtek RTL8761B).
+- Windows advertising on the owner's PC (MediaTek MT7922 / AMD RZ616, driver 24.34.2.208,
+  Windows 11 build 26200), found with the probe on 2026-11-29: peripheral role yes, the
+  unpackaged GATT server registers without admin rights, plain non-connectable advertising
+  starts, but every connectable advertisement with our 128-bit service UUID aborts at once
+  (BluetoothError Success). Microsoft's LE Explorer (Heart Rate) works, and so do our
+  characteristics under the 16-bit Heart Rate UUID: the driver refuses the 128-bit UUID, not
+  the unpackaged process. Fix (watch 0.2.1, PC 0.1.1): fallback service UUID `D5B8` (16-bit,
+  not SIG-assigned); Windows tries 128-bit, then `D5B8`, then extended advertising, judging
+  each after 3 s; the watch scans for both. The probe now surveys all six variants (5 s
+  each, `RESULT n/6` lines) and keeps the first that starts. Next: owner runs the new probe
+  and app; then the hardware checklist.
 - Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
   the link holds with the wrist down (frontmost state, mindfulness session), haptics while
   dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the

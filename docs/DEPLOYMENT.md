@@ -135,8 +135,12 @@ unter `desktop/` im Workflow **Desktop** (Actions › Lauf › *Artifacts*, 30 T
 **Peripheral role: yes/NO**. Bei *NO* kann dieser Adapter Slidecue nicht tragen; ein
 USB-Bluetooth-Stick mit Bluetooth 5 kann helfen.
 
+Das Prüfprogramm probiert zuerst alle Arten zu werben je 5 Sekunden lang durch (Zeilen
+`RESULT 1/6` bis `RESULT 6/6`, etwa eine halbe Minute) und behält dann die erste, die läuft.
+Für Rückfragen bitte diese Zeilen mitschicken.
+
 Gegentest mit dem iPhone: App **nRF Connect** (App Store) › Scanner › den PC mit dem Service
-`D5B8E34B-…` verbinden › bei `…E34C` lesen, bei `…E34E` die Benachrichtigungen einschalten,
+`D5B8E34B-…` (oder `D5B8`, wenn der Treiber nur kurze UUIDs annimmt) verbinden › bei `…E34C` lesen, bei `…E34E` die Benachrichtigungen einschalten,
 auf `…E34D` ein paar Bytes schreiben: Sie kommen als Benachrichtigung zurück und erscheinen
 im Fenster des Prüfprogramms.
 

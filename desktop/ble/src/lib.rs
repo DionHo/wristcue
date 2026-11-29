@@ -27,12 +27,17 @@ pub struct ServiceSpec {
     pub info: u128,
     pub rx: u128,
     pub tx: u128,
+    /// Windows: a fallback service UUID of the 16-bit form (Bluetooth base UUID), used when
+    /// the driver refuses to advertise the 128-bit one (MediaTek MT7922: aborts at once,
+    /// while 16-bit service UUIDs start). The characteristics stay the same, so the watch
+    /// still recognises the service by them and by the info value. BlueZ ignores it.
+    pub short_service: Option<u128>,
     /// Local name in the advertisement. Only BlueZ honours it; Windows always advertises the
     /// computer's Bluetooth name and needs admin rights to change it.
     pub local_name: Option<&'static str>,
-    /// Windows: also try an advertisement without the service UUID when the others abort.
-    /// Useless for the watch (it scans for the UUID); only the probe uses it, to tell a
-    /// driver that can't advertise at all from one that refuses the UUID.
+    /// Windows, probe only: first try every way of advertising for a few seconds and log how
+    /// each fared, including ones that are useless for the watch (no service UUID, a
+    /// standard 16-bit UUID), then keep the first one that started.
     pub diagnostic: bool,
 }
 

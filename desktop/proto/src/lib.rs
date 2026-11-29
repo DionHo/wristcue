@@ -25,6 +25,11 @@ pub const VERSION: u8 = 1;
 /// Identifiers of the GATT service and its characteristics.
 pub mod uuids {
     pub const SERVICE: u128 = 0xD5B8E34B_30D4_4B2F_ADD0_6EC11AEC7513;
+    /// Fallback for Windows drivers that abort advertising a 128-bit service UUID: the same
+    /// service under the 16-bit UUID 0xD5B8 (Bluetooth base UUID). Not assigned by the
+    /// Bluetooth SIG; picked far from every assigned block. The watch scans for both and
+    /// tells a Slidecue PC from anything else by the characteristics and the info value.
+    pub const SHORT_SERVICE: u128 = 0x0000D5B8_0000_1000_8000_00805F9B34FB;
     /// Read: version, flags, PC id, PC name.
     pub const INFO: u128 = 0xD5B8E34C_30D4_4B2F_ADD0_6EC11AEC7513;
     /// Write / write without response: frames from the watch.
@@ -53,4 +58,18 @@ pub fn clip_name(name: &str) -> &str {
         end -= 1;
     }
     &name[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::uuids;
+
+    /// The fallback must be a 16-bit UUID on the Bluetooth base, or Windows advertises it in
+    /// the long form again; the watch has the same value as "D5B8".
+    #[test]
+    fn short_service_is_a_16_bit_uuid() {
+        const BASE: u128 = 0x00000000_0000_1000_8000_00805F9B34FB;
+        assert_eq!(uuids::SHORT_SERVICE & !(0xFFFF << 96), BASE);
+        assert_eq!(uuids::SHORT_SERVICE >> 96, 0xD5B8);
+    }
 }

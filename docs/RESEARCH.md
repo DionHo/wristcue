@@ -60,6 +60,17 @@ Slide Please, Slides Remote, Clicker – Presentation Remote, Slideshow Remote, 
   ([gatt-server.md](https://github.com/MicrosoftDocs/windows-dev-docs/blob/docs/hub/apps/develop/devices-sensors/gatt-server.md),
   [GattServiceProvider](https://github.com/MicrosoftDocs/winrt-api/blob/docs/windows.devices.bluetooth.genericattributeprofile/gattserviceprovider.md)).
 - MDM can block advertising (`Bluetooth/AllowAdvertising`), relevant on managed PCs.
+- Measured on the owner's PC (2026-11-29; MediaTek MT7922 / AMD RZ616, driver 24.34.2.208,
+  Windows 11 build 26200), with `Slidecue-Probe.exe`: peripheral role reported, the unpackaged
+  GATT server registers without admin rights, plain non-connectable advertising
+  (`BluetoothLEAdvertisementPublisher`) starts. Every connectable, discoverable provider with
+  our 128-bit service UUID goes to Aborted at once (BluetoothError Success); not discoverable
+  it stays Created. The same characteristics under the 16-bit Heart Rate UUID start, and so
+  does Microsoft's Bluetooth LE Explorer (Heart Rate). So the unpackaged process is fine and
+  the driver refuses the longer advertisement. Not verified why: a guess is the 31-byte
+  legacy packet, since nRF Connect also listed an unknown 128-bit service
+  (`3E1D50CD-7E3E-427D-8E1C-B78AA87FE624`, origin not found) on this PC. Consequence: the
+  16-bit fallback service UUID (`docs/PROTOCOL.md`).
 - Crates: btleplug and bluest are central-only; ble-peripheral-rust ignores advertising UUIDs
   on Windows; bluster has no Windows backend; blew is AGPL without Windows; SimpleBLE is BUSL.
   Hence own thin backends on `windows` 0.62 and `bluer` 0.17.
