@@ -1,0 +1,88 @@
+name: Desktop
+
+# The PC companion (desktop/): Rust tests and lints, a Windows type check from Linux, and
+# portable binaries as artifacts. Runs when the desktop code, the shared fixtures or this
+# file change.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['main', 'claude/**']
+    paths: ['desktop/**', 'fixtures/**', '.github/workflows/desktop.yml']
+  pull_request:
+    paths: ['desktop/**', 'fixtures/**', '.github/workflows/desktop.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Tests and lints (Linux)
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Tests
+        run: cargo test --workspace
+
+      - name: Clippy (Linux)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # The Windows code type-checks on Linux; no MSVC linker is needed for that.
+      - name: Clippy (Windows target)
+        run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+
+  windows:
+    name: Windows binaries
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Build
+        run: cargo build --release --workspace
+
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item target/release/wristcue-probe.exe out/Slidecue-Probe.exe
+          Get-ChildItem out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slidecue-probe-windows
+          path: desktop/out/Slidecue-Probe.exe
+          retention-days: 30
