@@ -44,6 +44,7 @@ impl WinPeripheral {
         let (ready_tx, ready_rx) = mpsc::channel();
         let limits = Arc::new(Mutex::new(HashMap::new()));
         let worker_limits = limits.clone();
+        let activity = Arc::new(Mutex::new(None));
         let worker = thread::Builder::new()
             .name("ble-winrt".into())
             .spawn(move || {
@@ -53,10 +54,10 @@ impl WinPeripheral {
                     let _ = RoInitialize(RO_INIT_MULTITHREADED);
                 }
                 let variants = Variant::list(&spec);
-                match Service::create(spec, info.clone(), events.clone(), worker_limits.clone(), variants[0]) {
+                match Service::create(spec, info.clone(), events.clone(), worker_limits.clone(), activity.clone(), variants[0]) {
                     Ok(service) => {
                         let _ = ready_tx.send(Ok(()));
-                        let mut worker = Worker { spec, info, events, limits: worker_limits, variants, service: Some(service) };
+                        let mut worker = Worker { spec, info, events, limits: worker_limits, activity, variants, service: Some(service) };
                         worker.run(command_rx);
                     }
                     Err(e) => {
@@ -180,6 +181,10 @@ const GRACE: Duration = Duration::from_secs(3);
 /// How long the probe's survey gives each variant before it notes the status.
 const SURVEY_HOLD: Duration = Duration::from_secs(5);
 
+/// A subscribed central that wrote within this time counts as connected. The watch pings
+/// every 10 s; the limit guards against a subscription Windows never cleaned up.
+const ACTIVE_CLIENT: Duration = Duration::from_secs(30);
+
 fn is_running(status: Option<GattServiceProviderAdvertisementStatus>) -> bool {
     status == Some(GattServiceProviderAdvertisementStatus::Started)
         || status == Some(GattServiceProviderAdvertisementStatus::StartedWithoutAllAdvertisementData)
@@ -192,6 +197,8 @@ struct Worker {
     info: InfoValue,
     events: Sender<BleEvent>,
     limits: Arc<Mutex<HashMap<ClientId, usize>>>,
+    /// When a central last wrote to rx.
+    activity: Arc<Mutex<Option<Instant>>>,
     variants: Vec<Variant>,
     service: Option<Service>,
 }
@@ -223,7 +230,7 @@ impl Worker {
     /// Replaces the service with one advertised the given way.
     fn rebuild(&mut self, variant: Variant) {
         self.service = None; // stop and release before registering a UUID again
-        match Service::create(self.spec, self.info.clone(), self.events.clone(), self.limits.clone(), variant) {
+        match Service::create(self.spec, self.info.clone(), self.events.clone(), self.limits.clone(), self.activity.clone(), variant) {
             Ok(service) => self.service = Some(service),
             Err(e) => self.log(format!("rebuild failed: {e}")),
         }
@@ -231,6 +238,11 @@ impl Worker {
 
     fn status(&self) -> Option<GattServiceProviderAdvertisementStatus> {
         self.service.as_ref().map(Service::status)
+    }
+
+    fn client_connected(&self) -> bool {
+        let recent = self.activity.lock().unwrap().is_some_and(|t| t.elapsed() < ACTIVE_CLIENT);
+        recent && !self.limits.lock().unwrap().is_empty()
     }
 
     fn run(&mut self, commands: mpsc::Receiver<Command>) {
@@ -279,13 +291,19 @@ impl Worker {
     fn watch(&mut self, commands: &mpsc::Receiver<Command>, first: usize) -> Result<(), Stopped> {
         let mut index = first;
         let mut rebuilds = 0usize;
+        let mut working: Option<usize> = None;
+        let mut holding = false;
         let mut since = Instant::now();
         let mut reported: Option<AdvertisingState> = None;
         loop {
             self.handle(commands, Duration::from_millis(500))?;
 
             let status = self.status();
+            let name = status.map(status_name).unwrap_or("no service");
             if is_running(status) {
+                rebuilds = 0;
+                working = Some(index);
+                holding = false;
                 let state = if status == Some(GattServiceProviderAdvertisementStatus::Started) {
                     AdvertisingState::Started
                 } else {
@@ -298,10 +316,20 @@ impl Worker {
                 }
                 continue;
             }
+            if self.client_connected() {
+                // Some controllers stop advertising while a central is connected. Rebuilding
+                // the service then would cut the watch off, so it stays until the watch leaves.
+                if !holding {
+                    self.log(format!("advertising {name} while a watch is connected; service left alone"));
+                    holding = true;
+                }
+                since = Instant::now();
+                continue;
+            }
+            holding = false;
             if since.elapsed() < GRACE {
                 continue;
             }
-            let name = status.map(status_name).unwrap_or("no service");
             // Only once every variant had its turn: on a driver that refuses the first, the
             // fallback usually starts seconds later, and the window should not flash a warning.
             if rebuilds + 1 >= self.variants.len() && !matches!(reported, Some(AdvertisingState::Aborted(_))) {
@@ -315,8 +343,16 @@ impl Worker {
                 continue;
             }
             rebuilds += 1;
-            index = (index + 1) % self.variants.len();
+            // The way that worked before gets two more tries before the others: after a
+            // watch disconnects, the fallback that started once usually starts again.
+            index = match working {
+                Some(w) if rebuilds <= 2 => w,
+                _ => (index + 1) % self.variants.len(),
+            };
             since = Instant::now();
+            if !matches!(reported, Some(AdvertisingState::Aborted(_))) {
+                reported = None; // report "runs" again once it is back
+            }
             self.log(format!("status: {name}; rebuilding the service, attempt {}", rebuilds + 1));
             self.rebuild(self.variants[index]);
         }
@@ -329,6 +365,7 @@ impl Service {
         info: InfoValue,
         events: Sender<BleEvent>,
         limits: Arc<Mutex<HashMap<ClientId, usize>>>,
+        activity: Arc<Mutex<Option<Instant>>>,
         variant: Variant,
     ) -> Result<Self, BleError> {
         let status = adapter_status()?;
@@ -391,6 +428,7 @@ impl Service {
                 move |_sender: Ref<GattLocalCharacteristic>, args: Ref<GattWriteRequestedEventArgs>| {
                     match take_write(&args) {
                         Ok(event) => {
+                            *activity.lock().unwrap() = Some(Instant::now());
                             let _ = write_events.send(event);
                         }
                         Err(e) => {

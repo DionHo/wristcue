@@ -71,7 +71,7 @@ before editing. Swift language mode 5.
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository). Everything below is built and
   green in CI; nothing has run on the owner's watch or PCs yet.
-- Watch app 0.2.1: pairing, session, slides, mouse pad, computers/settings, tips,
+- Watch app 0.2.2: pairing, session, slides, mouse pad, computers/settings, tips,
   diagnostics, complication; screenshots from the simulator's demo mode in `docs/screenshots/`.
 - PC app: pairing UI, sessions, input on all three backends, tray, autostart, key store.
   Screenshots of the window (demo mode) in `docs/screenshots/pc-*.png`.
@@ -89,8 +89,16 @@ before editing. Swift language mode 5.
   each, `RESULT n/6` lines) and keeps the first that starts. Probe 0.1.1 on the owner's PC:
   128-bit aborted, `D5B8` started, extended (128-bit) aborted, Heart Rate started, the two
   non-discoverable ones stay "created"; the 16-bit starts log Aborted and Started in the same
-  instant. TestFlight build of watch 0.2.1 uploaded. Next: Slidecue.exe + watch 0.2.1, then
-  the hardware checklist.
+  instant.
+- First real use (2026-11-29, watch 0.2.1 + PC 0.1.1 on Windows): pairing works, slides
+  change, but the link dropped now and then and once did not come back. Fixes in watch 0.2.2
+  / PC 0.1.2 (not yet confirmed): the watch restarts its scan every 10 s while searching and
+  after a failed connect (CoreBluetooth reports a peripheral once per scan, so a failed
+  attempt left it stuck), retries at once when a PC is lost during setup, and ignores
+  service changes of other apps' GATT services; the Windows backend no longer rebuilds the
+  service while a watch is connected (subscribed and wrote within 30 s), goes back to the
+  variant that worked first and resets its retry count after a success. "Copy details" now
+  also lists subscriptions, hello/ready/bye (last 100 lines).
 - Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
   the link holds with the wrist down (frontmost state, mindfulness session), haptics while
   dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the

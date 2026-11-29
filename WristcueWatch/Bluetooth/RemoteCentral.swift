@@ -94,6 +94,9 @@ final class RemoteCentral: NSObject, ObservableObject {
         static let pairingTimeout: TimeInterval = 120
         static let resultTimeout: TimeInterval = 1.5
         static let mouseInterval: TimeInterval = 1.0 / 30
+        /// CoreBluetooth reports each peripheral once per scan, so a PC that failed to
+        /// connect or was skipped only shows up again in a fresh scan.
+        static let scanRestart: TimeInterval = 10
     }
 
     private enum GATT {
@@ -146,6 +149,7 @@ final class RemoteCentral: NSObject, ObservableObject {
     private var pairingStarted = Date()
     private var lastSent = Date.distantPast
     private var lastReceived = Date.distantPast
+    private var scanStarted = Date.distantPast
     private var consecutiveFailures = 0
     private var reconnectScheduled = false
     /// Commands waiting for their result, for haptic confirmation and dead-link detection.
@@ -223,6 +227,7 @@ final class RemoteCentral: NSObject, ObservableObject {
     private func scan() {
         guard let central, isPoweredOn, !central.isScanning else { return }
         ignored.removeAll()
+        scanStarted = Date()
         central.scanForPeripherals(withServices: GATT.services, options: nil)
         diagnostics.add(pairing != nil ? "scanning for PCs to pair" : "scanning for \(current?.name ?? "PC")")
     }
@@ -513,6 +518,11 @@ final class RemoteCentral: NSObject, ObservableObject {
         ignored.insert(link.peripheral.identifier)
         links[link.peripheral.identifier] = nil
         central?.cancelPeripheralConnection(link.peripheral)
+        // Back to searching, so the scan restarts and the PC is tried again (it may have
+        // been in the middle of rebuilding its service) instead of waiting for the timeout.
+        if pairing == nil, active == nil, links.isEmpty {
+            setLink(.searching)
+        }
     }
 
     // MARK: Frames from the PC
@@ -683,6 +693,9 @@ final class RemoteCentral: NSObject, ObservableObject {
                 }
             }
         case .searching:
+            if links.isEmpty, central?.isScanning == true, now.timeIntervalSince(scanStarted) > Timing.scanRestart {
+                stopScan()
+            }
             resume()
         case .idle, .unknownToComputer:
             break
@@ -770,6 +783,7 @@ extension RemoteCentral: CBCentralManagerDelegate {
         diagnostics.add("connect failed: \(error?.localizedDescription ?? "?")")
         links[peripheral.identifier] = nil
         if active == nil {
+            stopScan() // only a fresh scan reports this PC again
             scheduleReconnect()
         }
     }
@@ -778,7 +792,15 @@ extension RemoteCentral: CBCentralManagerDelegate {
         let id = peripheral.identifier
         let wasActive = active?.peripheral.identifier == id
         guard links.removeValue(forKey: id) != nil else { return }
-        guard wasActive else { return }
+        guard wasActive else {
+            // Lost while reading its services or info: look again now, not after the timeout.
+            if pairing == nil, active == nil, links.isEmpty {
+                diagnostics.add("disconnected during setup")
+                stopScan()
+                scheduleReconnect()
+            }
+            return
+        }
         diagnostics.add("disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
         active = nil
         session = nil
@@ -881,8 +903,9 @@ extension RemoteCentral: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
-        if active?.peripheral.identifier == peripheral.identifier {
-            restart("services changed")
-        }
+        // Windows reports changes to any app's GATT services on the PC; only ours matter.
+        guard active?.peripheral.identifier == peripheral.identifier,
+              invalidatedServices.contains(where: { GATT.services.contains($0.uuid) }) else { return }
+        restart("services changed")
     }
 }

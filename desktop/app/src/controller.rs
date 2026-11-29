@@ -365,8 +365,10 @@ impl Controller {
             BleEvent::Advertising(AdvertisingState::Aborted(reason)) => {
                 self.update_ui(|ui| ui.ble = BleState::Aborted(reason));
             }
-            BleEvent::Advertising(AdvertisingState::Stopped) | BleEvent::Subscribed { .. } => {}
+            BleEvent::Advertising(AdvertisingState::Stopped) => {}
+            BleEvent::Subscribed { client } => self.debug(format!("subscribed: {}", short_id(client.as_deref()))),
             BleEvent::Unsubscribed { client: Some(client) } => {
+                self.debug(format!("unsubscribed: {}", short_id(Some(&client))));
                 if self.pairing_client.as_ref() == Some(&client) && self.pairing_until.is_some() {
                     self.close_pairing(Some(PairingStage::Failed(PairingFailure::ConnectionLost)));
                 }
@@ -378,15 +380,7 @@ impl Controller {
                 self.update_ui(|ui| ui.ble = BleState::Error(BleError::AdvertisingDisabled));
             }
             BleEvent::Error(e) => self.log(&format!("Bluetooth: {e}")),
-            BleEvent::Log(text) => {
-                let line = format!("{} {text}", clock());
-                self.update_ui(|ui| {
-                    ui.debug.push_back(line);
-                    while ui.debug.len() > 40 {
-                        ui.debug.pop_front();
-                    }
-                });
-            }
+            BleEvent::Log(text) => self.debug(text),
             BleEvent::Write { client, data, mtu } => {
                 let entry = self.clients.entry(client.clone()).or_insert_with(|| Client {
                     reassembler: Reassembler::default(),
@@ -473,6 +467,7 @@ impl Controller {
                 }
             }
             WatchFrame::Hello { sid, watch_id, max_payload, nonce } => {
+                self.debug(format!("hello from {}", short_id(Some(client_id))));
                 self.set_max_payload(client_id, max_payload);
                 let id = config::hex(&watch_id);
                 let known = self.config.watches.iter().any(|w| w.id == id);
@@ -493,6 +488,7 @@ impl Controller {
                 let watch_id = config::hex(&session.watch_id);
                 match session.on_auth(sid, mac) {
                     Ok(ready) => {
+                        self.debug("session ready".into());
                         self.reply(client_id, &ready);
                         if let Some(watch) = self.config.watches.iter_mut().find(|w| w.id == watch_id) {
                             watch.last_seen = config::now();
@@ -511,6 +507,7 @@ impl Controller {
                     Ok((counter, command)) => {
                         let status = self.execute(command);
                         if command == Command::Bye {
+                            self.debug("the watch said bye".into());
                             if let Some(client) = self.clients.get_mut(client_id) {
                                 client.state = ClientState::Idle;
                             }
@@ -630,6 +627,7 @@ impl Controller {
         let before = self.clients.len();
         self.clients.retain(|_, c| c.last_seen.elapsed() < CLIENT_TIMEOUT);
         if self.clients.len() != before {
+            self.debug("a watch went silent; dropped".into());
             self.publish_connected();
         }
     }
@@ -655,6 +653,17 @@ impl Controller {
         self.update_ui(|ui| ui.config = config);
     }
 
+    /// A line for "Copy details", not for the activity list.
+    fn debug(&self, text: String) {
+        let line = format!("{} {text}", clock());
+        self.update_ui(|ui| {
+            ui.debug.push_back(line);
+            while ui.debug.len() > 100 {
+                ui.debug.pop_front();
+            }
+        });
+    }
+
     fn log(&self, text: &str) {
         let time = clock();
         let text = text.to_owned();
@@ -673,6 +682,12 @@ impl Controller {
 }
 
 /// Local wall-clock time for the activity log.
+/// The end of a WinRT device id ("BluetoothLE#BluetoothLE<adapter>-<peer>"): the peer's
+/// address, enough to tell connections apart in the details.
+fn short_id(client: Option<&str>) -> String {
+    client.map(|c| c.rsplit(['-', '#']).next().unwrap_or(c).to_owned()).unwrap_or_else(|| "?".into())
+}
+
 fn clock() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }
