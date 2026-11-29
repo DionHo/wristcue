@@ -119,4 +119,63 @@ die vollständigen Logs zusätzlich als Artefakt `testflight-logs` angehängt.
 
 ## PC-Programm
 
-*Wird mit dem PC-Programm ergänzt.*
+Ohne Installation und ohne Adminrechte. Die Dateien entstehen bei jedem Push mit Änderungen
+unter `desktop/` im Workflow **Desktop** (Actions › Lauf › *Artifacts*, 30 Tage gespeichert):
+
+| Artefakt | Datei | Wofür |
+|---|---|---|
+| `slidecue-windows` | `Slidecue.exe` | das Programm für Windows 10/11 |
+| `slidecue-ubuntu` | `Slidecue.AppImage` | das Programm für Ubuntu 24.04 |
+| `slidecue-probe-windows` | `Slidecue-Probe.exe` | Prüfprogramm: kann der Bluetooth-Adapter das überhaupt? |
+
+### Zuerst prüfen (Windows)
+
+`Slidecue-Probe.exe` per Doppelklick starten (SmartScreen warnt bei unsignierten Dateien:
+*Weitere Informationen* › *Trotzdem ausführen*). Das Fenster zeigt den Adapter und
+**Peripheral role: yes/NO**. Bei *NO* kann dieser Adapter Slidecue nicht tragen; ein
+USB-Bluetooth-Stick mit Bluetooth 5 kann helfen.
+
+Gegentest mit dem iPhone: App **nRF Connect** (App Store) › Scanner › den PC mit dem Service
+`D5B8E34B-…` verbinden › bei `…E34C` lesen, bei `…E34E` die Benachrichtigungen einschalten,
+auf `…E34D` ein paar Bytes schreiben: Sie kommen als Benachrichtigung zurück und erscheinen
+im Fenster des Prüfprogramms.
+
+### Windows
+
+1. `Slidecue.exe` in einen eigenen Ordner legen und starten.
+2. *Watch koppeln …* klicken. Auf der Uhr: Slidecue › *PC koppeln*. Die Uhr zeigt einen
+   sechsstelligen Code, ihn am PC eingeben, *Koppeln*.
+3. Präsentation starten (PowerPoint, Impress, PDF), die Uhr schaltet mit Bild ab/Bild auf.
+   Für Web-Folien in den Einstellungen *Pfeil rechts / links* wählen.
+
+PowerPoint darf **nicht als Administrator** laufen: Windows verwirft dann Tastendrücke von
+normalen Programmen. Slidecue erkennt das und meldet „Zielfenster läuft als Administrator“.
+
+Fenster schließen lässt Slidecue im Tray weiterlaufen (abschaltbar); *Beenden* steht im
+Tray-Menü. *Mit Windows starten* trägt Slidecue unter `HKCU\…\Run` ein. Daten:
+`%APPDATA%\Slidecue` (Einstellungen, Liste der Uhren), die Schlüssel in der
+Windows-Anmeldeinformationsverwaltung.
+
+### Ubuntu 24.04
+
+1. `Slidecue.AppImage` ausführbar machen (`chmod +x Slidecue.AppImage`) und starten. Fehlt
+   FUSE (libfuse2), mit `./Slidecue.AppImage --appimage-extract-and-run` starten.
+2. Unter Wayland fragt Ubuntu beim ersten Start, ob Slidecue Eingaben senden darf
+   („Fernsteuerung“) – erlauben. Die Freigabe bleibt gespeichert.
+3. Koppeln wie unter Windows.
+
+Bluetooth muss eingeschaltet sein; Root oder die Gruppe `bluetooth` braucht es nicht. Das
+Tray-Symbol zeigt Ubuntus AppIndicator-Erweiterung an. Daten: `~/.config/slidecue`, die
+Schlüssel im GNOME-Schlüsselbund. Unter Ubuntu 22.04 mit Wayland geht kein Tastenversand;
+dort beim Anmelden „Ubuntu on Xorg“ wählen.
+
+### Wenn etwas nicht geht
+
+| Meldung | Bedeutung / Abhilfe |
+|---|---|
+| „Dieser Bluetooth-Adapter unterstützt keine Peripheral-Rolle.“ | Der Adapter kann nicht werben; USB-Stick mit Bluetooth 5 versuchen. |
+| „Bluetooth-Werbung ist auf diesem PC per Richtlinie gesperrt.“ | Verwalteter PC; nur die IT kann das freigeben. |
+| „Der Bluetooth-Dienst (bluetoothd) läuft nicht.“ | Ubuntu: Bluetooth in den Einstellungen einschalten. |
+| „Portal-Freigabe fehlt …“ | *Freigabe anfragen* klicken und im Dialog erlauben. |
+| Uhr: „Der PC kennt diese Uhr nicht mehr.“ | Am PC entkoppelt; neu koppeln. |
+| Uhr brummt länger nach *Weiter* | Der PC hat nicht geantwortet; Uhr zeigt unter PCs › Diagnose, was passiert ist (Screenshot hilft). |

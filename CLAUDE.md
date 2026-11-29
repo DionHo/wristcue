@@ -14,7 +14,12 @@ and every decision so far are in `docs/DESIGN.md`; read it before changing behav
 - `WristcueWidgets/` – complications; they only launch the app.
 - `WristcuePhone/` – minimal iOS host app; it only exists to carry the watch app.
 - `project.yml` – XcodeGen definition. The `.xcodeproj` and the `Info.plist` files are generated.
-- `desktop/` – the PC companion (Rust workspace, see below).
+- `desktop/` – the PC companion, a Rust workspace: `proto` (frames, fragments, PC-side
+  pairing and session; `watch-side` feature for tests), `ble` (peripheral: WinRT
+  `GattServiceProvider` / BlueZ via bluer, one thread each), `input` (SendInput with the UIPI
+  check / RemoteDesktop portal `Notify*` with restore token / XTest), `app` (binary
+  `slidecue`: controller thread, egui window, tray via tray-icon with ksni on Linux,
+  autostart, keyring), `probe` (`Slidecue-Probe.exe`, echoes over GATT for nRF Connect).
 - `fixtures/protocol/` – test vectors both the Swift and the Rust tests must reproduce byte
   for byte, made by `tools/make_fixtures.py` (Python `cryptography`, a third implementation).
 - `tools/make_icons.py` – draws all icons (app, tray, .ico). Needs Pillow.
@@ -44,6 +49,16 @@ Nothing Apple-specific can be built locally without a Mac. GitHub Actions is the
   Archives unsigned (no entitlements needed), signs with Apple's cloud-managed certificate
   during export. The owner allows runs whenever a build is ready (2026-11-29). Build number
   = UTC time `yymmddHHMM`. Runs on `xcode-27` (newest stable Xcode selected and logged).
+- Desktop (Linux session; needs `libdbus-1-dev`): `cd desktop && cargo test --workspace`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, the same with
+  `--target x86_64-pc-windows-msvc` for the Windows code (type check only, no linker).
+  `.github/workflows/desktop.yml` builds `Slidecue.exe`, `Slidecue-Probe.exe` (windows-latest)
+  and `Slidecue.AppImage` (ubuntu-22.04) as artifacts. The window can be checked headless:
+  `Xvfb :97 &`, then `DISPLAY=:97 XDG_SESSION_TYPE=x11 SLIDECUE_DEMO=connected|pairing
+  SLIDECUE_LANG=de LIBGL_ALWAYS_SOFTWARE=1 target/debug/slidecue` and `import -window root`
+  (needs `libxkbcommon-x11-0`); without `SLIDECUE_DEMO` it shows the "no adapter" banner.
+- Watch strings: English in code; German in `tools/translations_de.json`, then
+  `python3 tools/make_catalogs.py` (lists strings without a translation).
 - GitHub actions in use: `checkout@v7`, `upload-artifact@v7`, `download-artifact@v8` (all
   Node.js 24). Check newer majors with `git ls-remote --tags https://github.com/actions/<name>`.
 
@@ -53,12 +68,25 @@ before editing. Swift language mode 5.
 
 ## State of things
 
-- 2026-11-29: repository created; research, design and UI mockups agreed with the owner
-  (design doc and mockups were shared as claude.ai artifacts; `docs/DESIGN.md` is the copy
-  in the repo). First milestone: a "Hello" watch app through the whole pipeline.
-- Owner's to-dos before the first TestFlight run: set the four secrets in this repository,
-  register the three bundle IDs, create the App Store Connect record "Slidecue"
-  (`docs/DEPLOYMENT.md`, steps 1–3).
+- 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
+  artifacts; `docs/DESIGN.md` is the copy in the repository). Everything below is built and
+  green in CI; nothing has run on the owner's watch or PCs yet.
+- Watch app 0.2.0: pairing, session, slides, mouse pad, computers/settings, tips,
+  diagnostics, complication; screenshots from the simulator's demo mode in `docs/screenshots/`.
+- PC app: pairing UI, sessions, input on all three backends, tray, autostart, key store.
+  Screenshots of the window (demo mode) in `docs/screenshots/pc-*.png`.
+- Protocol: Python reference, Rust and Swift agree byte for byte (`fixtures/protocol`).
+  Should be reviewed by someone else before real use.
+- Unverified until tried on hardware: unpackaged WinRT GATT server on the owner's adapter
+  (use `Slidecue-Probe.exe` first), watch ↔ Windows/BlueZ peripheral in practice, how long
+  the link holds with the wrist down (frontmost state, mindfulness session), haptics while
+  dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the
+  window is hidden, SendInput into PowerPoint, the elevation check.
+- Double Tap works on the Next button only; the mouse pad has no Double Tap (the API needs a
+  visible button and would clash with the touch area).
+- TestFlight: the workflow runs; the first run stopped at the missing secrets (expected).
+  Owner's to-dos: set the four secrets in this repository, register the three bundle IDs,
+  create the App Store Connect record "Slidecue" (`docs/DEPLOYMENT.md`, steps 1–3).
 
 ## Conventions
 

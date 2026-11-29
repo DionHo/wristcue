@@ -66,7 +66,7 @@ struct PairingView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 4)
         }
-        .navigationTitle("Pair computer")
+        // No navigation title: on a 40 mm watch it would push the code's hint off screen.
     }
 
     private var isPaired: Bool {

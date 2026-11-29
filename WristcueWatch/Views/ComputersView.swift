@@ -44,8 +44,6 @@ struct ComputersView: View {
                     Label("Pair computer", systemImage: "plus")
                         .foregroundStyle(.tint)
                 }
-            } header: {
-                Text("Computers")
             } footer: {
                 Text("Swipe left to forget a computer.")
             }
