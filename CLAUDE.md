@@ -82,8 +82,13 @@ before editing. Swift language mode 5.
   straight to Aborted with BluetoothError Success. Known with some Intel drivers (sometimes
   transient: Aborted, then Started). The Windows backend now judges the status only after
   3 s and rebuilds the service with another advertising variant while it stays aborted;
-  the probe also tries a variant without the service UUID (diagnostic). Waiting for the
-  owner's next probe output.
+  the probe also tries a variant without the service UUID (diagnostic). Second and third
+  runs: adapter is a MediaTek MT7922 (AMD RZ616), driver 24.34.2.208 of 2024-01-19,
+  Windows 11 build 26200; plain non-connectable advertising (BluetoothLEAdvertisementPublisher)
+  starts, but every connectable GattServiceProvider variant aborts or stays "created".
+  Added an extended-advertising variant (1M secondary PHY). Next: owner checks Microsoft's
+  Bluetooth LE Explorer (Virtual Peripheral) on the same PC; if that fails too, it's the
+  driver/chip: driver update or a USB Bluetooth 5 adapter (e.g. Realtek RTL8761B).
 - Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
   the link holds with the wrist down (frontmost state, mindfulness session), haptics while
   dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the

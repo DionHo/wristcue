@@ -113,6 +113,10 @@ impl Drop for Service {
 enum Variant {
     /// Connectable and discoverable: the service UUID is advertised. What the watch needs.
     ConnectableDiscoverable,
+    /// The same as Bluetooth 5 extended advertising (1M secondary PHY, Windows 11). Some
+    /// controllers refuse legacy connectable advertising but take the extended kind; the
+    /// watch (Bluetooth 5.3) can scan for it.
+    ConnectableDiscoverableExtended,
     /// `StartAdvertising()` with Windows' defaults.
     Default,
     /// Connectable without the UUID: diagnostic only (the probe).
@@ -122,15 +126,16 @@ enum Variant {
 impl Variant {
     fn list(diagnostic: bool) -> &'static [Variant] {
         if diagnostic {
-            &[Variant::ConnectableDiscoverable, Variant::Default, Variant::ConnectableOnly]
+            &[Variant::ConnectableDiscoverable, Variant::ConnectableDiscoverableExtended, Variant::Default, Variant::ConnectableOnly]
         } else {
-            &[Variant::ConnectableDiscoverable, Variant::Default]
+            &[Variant::ConnectableDiscoverable, Variant::ConnectableDiscoverableExtended, Variant::Default]
         }
     }
 
     fn describe(self) -> &'static str {
         match self {
             Variant::ConnectableDiscoverable => "connectable + discoverable (service UUID advertised)",
+            Variant::ConnectableDiscoverableExtended => "connectable + discoverable, extended advertising (Bluetooth 5)",
             Variant::Default => "Windows defaults",
             Variant::ConnectableOnly => "connectable only, without service UUID (diagnostic)",
         }
@@ -343,12 +348,17 @@ impl Service {
 
         let _ = events.send(BleEvent::Log(format!("starting advertising: {}", variant.describe())));
         match variant {
-            Variant::ConnectableDiscoverable | Variant::ConnectableOnly => {
+            Variant::ConnectableDiscoverable | Variant::ConnectableDiscoverableExtended | Variant::ConnectableOnly => {
                 let params = GattServiceProviderAdvertisingParameters::new().map_err(winrt)?;
                 // Both must be set for the watch: only a connectable, discoverable provider
                 // puts the service UUID into the advertisement, and the watch scans for it.
                 params.SetIsConnectable(true).map_err(winrt)?;
-                params.SetIsDiscoverable(variant == Variant::ConnectableDiscoverable).map_err(winrt)?;
+                params.SetIsDiscoverable(variant != Variant::ConnectableOnly).map_err(winrt)?;
+                if variant == Variant::ConnectableDiscoverableExtended {
+                    // Not on older Windows builds; then this variant simply fails and the
+                    // next one is tried.
+                    params.SetUseLowEnergyUncoded1MPhyAsSecondaryPhy(true).map_err(winrt)?;
+                }
                 provider.StartAdvertisingWithParameters(&params).map_err(winrt)?;
             }
             Variant::Default => provider.StartAdvertising().map_err(winrt)?,
