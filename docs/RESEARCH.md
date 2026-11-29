@@ -111,3 +111,53 @@ Slide Please, Slides Remote, Clicker – Presentation Remote, Slideshow Remote, 
 
 egui/eframe 0.37 (glow) + tray-icon 0.27 (ksni on Linux, no GTK): one Rust binary without a
 WebView. Tauri 2 would mean a second language and a 70+ MB AppImage; Slint was the runner-up.
+
+## Pointing on a small touch surface (2026-11-29)
+
+The mouse pad uses a constant gain on the watch (`TouchpadGesture.gain` 2.5, times the PC's
+speed setting). Ways to make up for the small surface, with how established they are. Most
+sources could only be read as abstracts or summaries in this session (the network policy
+blocks the paper hosts); details marked as such are unverified.
+
+- **Pointer acceleration** (gain rises with finger speed) is the default on Windows and
+  macOS. Casiez et al. 2008 measured only 3.3 % faster pointing than constant gain on a
+  desktop, and its effect on clutching was not shown there; RubberEdge (below) reports that
+  an acceleration function does reduce clutching
+  ([Casiez et al. 2008](https://Www.Gwern.net/doc/design/2008-casiez.pdf),
+  [libpointing](https://github.com/INRIA/libpointing)). Important here: Windows applies the
+  pointer speed and "Enhance pointer precision" to *relative* `SendInput` motion
+  ([MOUSEINPUT remarks](https://msdn.microsoft.com/en-us/windows/desktop/ms646273(v=vs.85).aspx)),
+  so the pad is already accelerated on Windows but probably not through the Wayland portal
+  (unverified). A curve of our own needs absolute injection on Windows to avoid double
+  acceleration.
+- **Edge motion** (pointer keeps moving while the finger rests at the edge): Synaptics' X
+  driver had it, by default only while dragging (`EdgeMotionUseAlways` off), and removed it
+  in 2012; libinput has an open request
+  ([man page](https://manpages.ubuntu.com/manpages/trusty/man4/synaptics.4.html),
+  [removal](https://lists.freedesktop.org/archives/xorg-devel/2012-May/030890.html),
+  [libinput #131](https://gitlab.freedesktop.org/libinput/libinput/issues/131)).
+  The research form is **RubberEdge** (Casiez et al., UIST 2007): position control inside,
+  rate control in an elastic ring around it, without jumps at the transition; 20 % faster
+  than position control alone on a laptop-sized pad when there is much clutching
+  ([arXiv](https://arxiv.org/pdf/0804.0556), [HAL](https://hal.archives-ouvertes.fr/hal-00269408)).
+- **Absolute jump + relative fine tuning** (ARC-Pad, UIST 2009): a tap puts the pointer at the
+  matching spot of the screen, sliding fine-tunes; faster than relative alone without losing
+  accuracy ([abstract](https://hci.cs.umanitoba.ca/publications/details/arc-pad-absoluterelative-cursor-positioning-for-large-displays-with-a-mobil)).
+  Clashes with tap = click here, and absolute motion through the RemoteDesktop portal needs a
+  screen-cast stream.
+- **Wrist motion (air mouse)**: the usual pointer of presentation remotes (Logitech Spotlight:
+  accelerometer + gyroscope; [product page](https://logitech.com/product/spotlight-presentation-remote)),
+  of watch mouse apps ([WearMouse](https://github.com/ginkage/wearmouse), Mobile Mouse) and of
+  research: Twist, Point, and Tap (MUC 2018) maps forearm movement and wrist rotation to
+  relative pointer motion with taps for clicks, fewer errors than Watchpoint at similar speed
+  ([paper](https://muc2018.mensch-und-computer.de/conftool/2018/index.php/Abbasov-373__a-page=downloadPaper&ismobile=false&filename=Abbasov-373__a.pdf&form_id=373&form_version=final.pdf));
+  WatchMI only takes motion while the screen is touched, to filter unwanted movement
+  ([paper](https://make.kaist.ac.kr/files/2016/Yeo_Watchmi_MHCI16.pdf)). Siddhpuria et al.
+  (CHI 2018) found touch-based techniques better than rotation gestures for 2D pointing with
+  a phone or watch ([paper](https://www.cs.virginia.edu/~bjc8c/class/cs6501-f18/papers/siddhpuria18pointing.pdf)),
+  so wrist motion suits coarse moves and the pad suits fine ones. Core Motion on watchOS: device
+  motion works, gyro availability has been reported inconsistent; check on the SE 3
+  ([CMMotionManager](https://developer.apple.com/documentation/coremotion/cmmotionmanager),
+  [forum](https://developer.apple.com/forums/thread/711751)).
+- **Inertia** (a flick keeps the pointer gliding until the finger touches again) is standard
+  for scrolling; for the pointer itself no established default was found.
