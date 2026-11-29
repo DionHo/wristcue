@@ -176,6 +176,19 @@ pub fn adapter_status() -> Result<AdapterStatus, BleError> {
     }
 }
 
+/// Windows only: whether a plain, non-connectable advertisement starts at all. Tells a
+/// driver that can't advertise from one that only refuses connectable advertising.
+pub fn publisher_test() -> Option<String> {
+    #[cfg(windows)]
+    {
+        Some(windows::publisher_test())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Formats a 128-bit UUID the usual way, for logs.
 pub fn uuid_string(value: u128) -> String {
     let b = value.to_be_bytes();

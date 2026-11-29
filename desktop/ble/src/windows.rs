@@ -198,10 +198,11 @@ impl Worker {
             if since.elapsed() < interval {
                 continue;
             }
+            let name = status.map(status_name).unwrap_or("no service");
             attempt += 1;
             since = Instant::now();
             let variant = self.variants[attempt % self.variants.len()];
-            let _ = self.events.send(BleEvent::Log(format!("rebuilding the service, attempt {}", attempt + 1)));
+            let _ = self.events.send(BleEvent::Log(format!("status: {name}; rebuilding the service, attempt {}", attempt + 1)));
             self.service = None; // stop and release before registering the UUID again
             match Service::create(self.spec, self.info.clone(), self.events.clone(), self.limits.clone(), variant) {
                 Ok(service) => self.service = Some(service),
@@ -491,4 +492,64 @@ pub(crate) fn adapter_status() -> Result<AdapterStatus, BleError> {
         peripheral_role: adapter.IsPeripheralRoleSupported().unwrap_or(false),
         powered,
     })
+}
+
+/// Probe only: can this adapter advertise at all? Starts a plain, non-connectable
+/// advertisement with the other WinRT API (manufacturer data, company id 0xFFFF is reserved
+/// for tests) and reports the statuses it goes through within three seconds.
+pub(crate) fn publisher_test() -> String {
+    use windows::Devices::Bluetooth::Advertisement::{
+        BluetoothLEAdvertisementPublisher, BluetoothLEAdvertisementPublisherStatus, BluetoothLEAdvertisementPublisherStatusChangedEventArgs,
+        BluetoothLEManufacturerData,
+    };
+    fn name(status: BluetoothLEAdvertisementPublisherStatus) -> &'static str {
+        match status {
+            s if s == BluetoothLEAdvertisementPublisherStatus::Created => "created",
+            s if s == BluetoothLEAdvertisementPublisherStatus::Waiting => "waiting",
+            s if s == BluetoothLEAdvertisementPublisherStatus::Started => "started",
+            s if s == BluetoothLEAdvertisementPublisherStatus::Stopping => "stopping",
+            s if s == BluetoothLEAdvertisementPublisherStatus::Stopped => "stopped",
+            s if s == BluetoothLEAdvertisementPublisherStatus::Aborted => "aborted",
+            _ => "unknown",
+        }
+    }
+    let worker = thread::spawn(|| {
+        unsafe {
+            let _ = RoInitialize(RO_INIT_MULTITHREADED);
+        }
+        let errors: Arc<Mutex<Vec<String>>> = Arc::default();
+        let result = (|| -> windows::core::Result<Vec<&'static str>> {
+            let publisher = BluetoothLEAdvertisementPublisher::new()?;
+            let data = BluetoothLEManufacturerData::new()?;
+            data.SetCompanyId(0xFFFF)?;
+            data.SetData(&buffer(b"slidecue")?)?;
+            publisher.Advertisement()?.ManufacturerData()?.Append(&data)?;
+            let seen = errors.clone();
+            publisher.StatusChanged(&TypedEventHandler::new(
+                move |_sender: Ref<BluetoothLEAdvertisementPublisher>, args: Ref<BluetoothLEAdvertisementPublisherStatusChangedEventArgs>| {
+                    if let Ok(args) = args.ok() {
+                        let error = args.Error().unwrap_or(BluetoothError::Success);
+                        seen.lock().unwrap().push(format!("{} ({})", name(args.Status().unwrap_or(BluetoothLEAdvertisementPublisherStatus::Stopped)), describe(error)));
+                    }
+                    Ok(())
+                },
+            ))?;
+            publisher.Start()?;
+            let mut statuses = Vec::new();
+            for _ in 0..12 {
+                thread::sleep(Duration::from_millis(250));
+                let status = name(publisher.Status()?);
+                if statuses.last() != Some(&status) {
+                    statuses.push(status);
+                }
+            }
+            let _ = publisher.Stop();
+            Ok(statuses)
+        })();
+        match result {
+            Ok(statuses) => format!("polled: {}; events: {}", statuses.join(" → "), errors.lock().unwrap().join(", ")),
+            Err(e) => format!("failed: {} ({:#010x})", e.message(), e.code().0),
+        }
+    });
+    worker.join().unwrap_or_else(|_| "failed: the test thread panicked".into())
 }

@@ -54,6 +54,10 @@ fn run(started: Instant) -> i32 {
         }
     }
 
+    if let Some(result) = wristcue_ble::publisher_test() {
+        println!("Plain advertising (not connectable, other API): {result}");
+    }
+
     println!("\nService:          {}", uuid_string(SPEC.service));
     println!("  info (read):    {}", uuid_string(SPEC.info));
     println!("  rx (write):     {}", uuid_string(SPEC.rx));
