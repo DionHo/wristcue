@@ -78,11 +78,79 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item target/release/slidecue.exe out/Slidecue.exe
           Copy-Item target/release/wristcue-probe.exe out/Slidecue-Probe.exe
           Get-ChildItem out
 
       - uses: actions/upload-artifact@v7
         with:
+          name: slidecue-windows
+          path: desktop/out/Slidecue.exe
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v7
+        with:
           name: slidecue-probe-windows
           path: desktop/out/Slidecue-Probe.exe
+          retention-days: 30
+
+  # 22.04: a binary built against the older glibc also runs on 24.04. The AppImage only
+  # carries the binary; libdbus, libxkbcommon, OpenGL, X11/Wayland come from the desktop.
+  appimage:
+    name: Ubuntu AppImage
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config file
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Build
+        run: cargo build --release -p wristcue-app
+
+      - name: Package
+        run: |
+          APPDIR="$RUNNER_TEMP/Slidecue.AppDir"
+          mkdir -p "$APPDIR/usr/bin"
+          cp target/release/slidecue "$APPDIR/usr/bin/slidecue"
+          cp app/assets/icon-256.png "$APPDIR/slidecue.png"
+          cat > "$APPDIR/slidecue.desktop" <<'DESKTOP'
+          [Desktop Entry]
+          Type=Application
+          Name=Slidecue
+          Comment=Apple Watch presentation remote
+          Exec=slidecue
+          Icon=slidecue
+          Categories=Utility;
+          Terminal=false
+          StartupWMClass=slidecue
+          DESKTOP
+          sed -i 's/^ *//' "$APPDIR/slidecue.desktop"
+          ln -s usr/bin/slidecue "$APPDIR/AppRun"
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          mkdir -p out
+          # No FUSE on the runner: let the tool unpack itself.
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$RUNNER_TEMP/appimagetool" --no-appstream "$APPDIR" out/Slidecue.AppImage
+          chmod +x out/Slidecue.AppImage
+          ls -la out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slidecue-ubuntu
+          path: desktop/out/Slidecue.AppImage
           retention-days: 30

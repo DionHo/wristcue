@@ -1,0 +1,656 @@
+//! The part that does the work, on its own thread so the remote keeps working while the
+//! window is hidden: Bluetooth events in, protocol (pairing, sessions, commands), input
+//! out. The UI only reads `UiState` and sends `UiCommand`s.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use wristcue_ble::{AdvertisingState, BleError, BleEvent, ClientId, InfoValue, Peripheral, ServiceSpec};
+use wristcue_input::{Backend, InputError, Injector, OpenOptions};
+use wristcue_proto::fragment::{split, Reassembler};
+use wristcue_proto::frame::{FailReason, WatchFrame};
+use wristcue_proto::info::PcInfo;
+use wristcue_proto::pairing::{CodeCheck, PcPairing};
+use wristcue_proto::session::PcSession;
+use wristcue_proto::{uuids, Button, ButtonAction, Command, PcFrame, Status};
+
+use crate::config::{self, Config, WatchEntry};
+use crate::keystore::KeyStore;
+use crate::strings::{tr, trf};
+
+const PAIRING_WINDOW: Duration = Duration::from_secs(120);
+/// A session without any frame for this long is gone (the watch pings every 10 s).
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
+const LOG_LENGTH: usize = 8;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BleState {
+    Starting,
+    Ready,
+    Error(BleError),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputState {
+    Starting,
+    Ready(Backend),
+    Error(InputError),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PairingStage {
+    /// Window open, no watch yet.
+    WaitingForWatch,
+    /// A watch started pairing; keys are being exchanged.
+    WatchFound { watch: String },
+    /// The watch shows the code.
+    EnterCode { watch: String, attempts_left: u8, wrong: bool },
+    Done { watch: String },
+    Failed(PairingFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingFailure {
+    WrongCode,
+    Timeout,
+    ConnectionLost,
+    Refused,
+    Storage,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairingView {
+    pub stage: PairingStage,
+    pub deadline: Instant,
+}
+
+#[derive(Clone)]
+pub struct UiState {
+    pub ble: BleState,
+    pub input: InputState,
+    pub connected: Vec<String>,
+    pub pairing: Option<PairingView>,
+    pub config: Config,
+    pub log: VecDeque<(String, String)>,
+    pub warning: Option<(InputError, Instant)>,
+    pub keys_in_file: bool,
+}
+
+impl UiState {
+    pub fn new(config: Config) -> Self {
+        Self {
+            ble: BleState::Starting,
+            input: InputState::Starting,
+            connected: Vec::new(),
+            pairing: None,
+            config,
+            log: VecDeque::new(),
+            warning: None,
+            keys_in_file: false,
+        }
+    }
+}
+
+pub enum UiCommand {
+    OpenPairing,
+    CancelPairing,
+    SubmitCode(String),
+    Unpair(String),
+    /// Name, keys, speed and window settings changed in the UI.
+    SaveSettings(Config),
+    RetryInput,
+    RetryBluetooth,
+    Quit,
+}
+
+enum ClientState {
+    Idle,
+    Pairing(Box<PcPairing>),
+    Session(Box<PcSession>),
+}
+
+struct Client {
+    reassembler: Reassembler,
+    max_payload: usize,
+    state: ClientState,
+    last_seen: Instant,
+}
+
+pub fn spawn(config: Config, shared: Arc<Mutex<UiState>>, commands: Receiver<UiCommand>, wake: Box<dyn Fn() + Send>) -> JoinHandle<()> {
+    thread::Builder::new()
+        .name("controller".into())
+        .spawn(move || {
+            let (events_tx, events) = mpsc::channel();
+            let keys = KeyStore::open();
+            let info = InfoValue::default();
+            let mut controller = Controller {
+                shared,
+                wake,
+                config,
+                keys,
+                info,
+                events_tx,
+                ble: None,
+                injector: None,
+                clients: HashMap::new(),
+                pairing_until: None,
+                pairing_client: None,
+                remainder: (0.0, 0.0),
+                last_move_error: Instant::now() - Duration::from_secs(10),
+            };
+            controller.run(commands, events);
+        })
+        .expect("controller thread")
+}
+
+struct Controller {
+    shared: Arc<Mutex<UiState>>,
+    wake: Box<dyn Fn() + Send>,
+    config: Config,
+    keys: KeyStore,
+    info: InfoValue,
+    events_tx: Sender<BleEvent>,
+    ble: Option<Peripheral>,
+    injector: Option<Box<dyn Injector>>,
+    clients: HashMap<ClientId, Client>,
+    pairing_until: Option<Instant>,
+    pairing_client: Option<ClientId>,
+    /// Fractions of pixels left over from scaling pointer movement.
+    remainder: (f64, f64),
+    last_move_error: Instant,
+}
+
+impl Controller {
+    fn run(&mut self, commands: Receiver<UiCommand>, events: Receiver<BleEvent>) {
+        self.update_ui(|ui| ui.keys_in_file = false);
+        let in_file = self.keys.uses_file();
+        self.update_ui(|ui| ui.keys_in_file = in_file);
+        self.refresh_info();
+        self.start_bluetooth();
+        self.open_input();
+        loop {
+            loop {
+                match commands.try_recv() {
+                    Ok(UiCommand::Quit) | Err(mpsc::TryRecvError::Disconnected) => {
+                        self.ble = None;
+                        return;
+                    }
+                    Ok(command) => self.command(command),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                }
+            }
+            match events.recv_timeout(Duration::from_millis(40)) {
+                Ok(event) => self.ble_event(event),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {}
+            }
+            self.housekeeping();
+        }
+    }
+
+    // MARK: Setup
+
+    fn start_bluetooth(&mut self) {
+        self.ble = None;
+        self.update_ui(|ui| ui.ble = BleState::Starting);
+        let spec = ServiceSpec { service: uuids::SERVICE, info: uuids::INFO, rx: uuids::RX, tx: uuids::TX, local_name: Some("Slidecue") };
+        match Peripheral::start(spec, self.info.clone(), self.events_tx.clone()) {
+            Ok(peripheral) => {
+                self.ble = Some(peripheral);
+                self.log(tr("Bluetooth ready"));
+            }
+            // The banner explains it; the activity log is for what the watch does.
+            Err(e) => self.update_ui(|ui| ui.ble = BleState::Error(e)),
+        }
+    }
+
+    fn open_input(&mut self) {
+        self.injector = None;
+        self.update_ui(|ui| ui.input = InputState::Starting);
+        match wristcue_input::open(OpenOptions { portal_token: self.config.portal_token.clone() }) {
+            Ok(opened) => {
+                let backend = opened.injector.backend();
+                if opened.portal_token.is_some() && opened.portal_token != self.config.portal_token {
+                    self.config.portal_token = opened.portal_token;
+                    self.save_config();
+                }
+                self.injector = Some(opened.injector);
+                self.update_ui(|ui| ui.input = InputState::Ready(backend));
+            }
+            Err(e) => {
+                if e == InputError::PermissionMissing {
+                    // The old token no longer works; the next attempt asks again.
+                    self.config.portal_token = None;
+                    self.save_config();
+                }
+                self.update_ui(|ui| ui.input = InputState::Error(e));
+            }
+        }
+    }
+
+    fn refresh_info(&self) {
+        let info = PcInfo { pairing_open: self.pairing_until.is_some(), pc_id: self.config.pc_id_bytes(), name: self.config.pc_name.clone() };
+        self.info.set(info.encode());
+    }
+
+    // MARK: UI commands
+
+    fn command(&mut self, command: UiCommand) {
+        match command {
+            UiCommand::OpenPairing => {
+                self.pairing_until = Some(Instant::now() + PAIRING_WINDOW);
+                self.pairing_client = None;
+                self.refresh_info();
+                self.set_pairing(PairingStage::WaitingForWatch);
+            }
+            UiCommand::CancelPairing => {
+                if let Some(client) = self.pairing_client.clone() {
+                    self.abort_pairing(&client, FailReason::Cancelled);
+                }
+                self.close_pairing(None);
+            }
+            UiCommand::SubmitCode(code) => self.submit_code(&code),
+            UiCommand::Unpair(id) => {
+                self.keys.remove(&id);
+                self.config.watches.retain(|w| w.id != id);
+                self.save_config();
+                // A connected session of that watch ends now.
+                let ids: Vec<ClientId> = self
+                    .clients
+                    .iter()
+                    .filter(|(_, c)| matches!(&c.state, ClientState::Session(s) if config::hex(&s.watch_id) == id))
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for client in ids {
+                    self.clients.remove(&client);
+                }
+                self.publish_connected();
+            }
+            UiCommand::SaveSettings(new) => {
+                let name_changed = new.pc_name != self.config.pc_name;
+                self.config.pc_name = wristcue_proto::clip_name(new.pc_name.trim()).to_owned();
+                self.config.keys = new.keys;
+                self.config.mouse_speed = new.mouse_speed.clamp(1, 10);
+                self.config.autostart = new.autostart;
+                self.config.tray_on_close = new.tray_on_close;
+                self.save_config();
+                if name_changed {
+                    self.refresh_info();
+                }
+            }
+            UiCommand::RetryInput => self.open_input(),
+            UiCommand::RetryBluetooth => self.start_bluetooth(),
+            UiCommand::Quit => {}
+        }
+    }
+
+    fn submit_code(&mut self, code: &str) {
+        let Some(client_id) = self.pairing_client.clone() else { return };
+        let pc_id = self.config.pc_id_bytes();
+        let pc_name = self.config.pc_name.clone();
+        let Some(client) = self.clients.get_mut(&client_id) else { return };
+        let ClientState::Pairing(pairing) = &mut client.state else { return };
+        let watch = pairing.watch_name.clone();
+        match pairing.check_code(code, pc_id, &pc_name) {
+            Some(CodeCheck::Accepted(frame)) => {
+                self.reply(&client_id, &frame);
+            }
+            Some(CodeCheck::Retry(frame, left)) => {
+                self.reply(&client_id, &frame);
+                self.set_pairing(PairingStage::EnterCode { watch, attempts_left: left, wrong: true });
+            }
+            Some(CodeCheck::Failed(frame)) => {
+                self.reply(&client_id, &frame);
+                if let Some(client) = self.clients.get_mut(&client_id) {
+                    client.state = ClientState::Idle;
+                }
+                self.close_pairing(Some(PairingStage::Failed(PairingFailure::WrongCode)));
+            }
+            None => {}
+        }
+    }
+
+    fn abort_pairing(&mut self, client_id: &ClientId, reason: FailReason) {
+        let frame = match self.clients.get_mut(client_id) {
+            Some(Client { state: ClientState::Pairing(pairing), .. }) => Some(pairing.abort(reason)),
+            _ => None,
+        };
+        if let Some(frame) = frame {
+            self.reply(client_id, &frame);
+        }
+        if let Some(client) = self.clients.get_mut(client_id) {
+            client.state = ClientState::Idle;
+        }
+    }
+
+    fn close_pairing(&mut self, stage: Option<PairingStage>) {
+        self.pairing_until = None;
+        self.pairing_client = None;
+        self.refresh_info();
+        match stage {
+            Some(stage) => self.set_pairing(stage),
+            None => self.update_ui(|ui| ui.pairing = None),
+        }
+    }
+
+    fn set_pairing(&self, stage: PairingStage) {
+        let deadline = self.pairing_until.unwrap_or_else(Instant::now);
+        self.update_ui(|ui| ui.pairing = Some(PairingView { stage, deadline }));
+    }
+
+    // MARK: Bluetooth events
+
+    fn ble_event(&mut self, event: BleEvent) {
+        match event {
+            BleEvent::Advertising(AdvertisingState::Started | AdvertisingState::StartedPartially) => {
+                self.update_ui(|ui| ui.ble = BleState::Ready);
+            }
+            BleEvent::Advertising(AdvertisingState::Aborted(reason)) => {
+                self.log(&format!("advertising aborted: {reason}"));
+                self.update_ui(|ui| ui.ble = BleState::Error(BleError::Other(reason)));
+            }
+            BleEvent::Advertising(AdvertisingState::Stopped) | BleEvent::Subscribed { .. } => {}
+            BleEvent::Unsubscribed { client: Some(client) } => {
+                if self.pairing_client.as_ref() == Some(&client) && self.pairing_until.is_some() {
+                    self.close_pairing(Some(PairingStage::Failed(PairingFailure::ConnectionLost)));
+                }
+                self.clients.remove(&client);
+                self.publish_connected();
+            }
+            BleEvent::Unsubscribed { client: None } => {}
+            BleEvent::Error(BleError::AdvertisingDisabled) => {
+                self.update_ui(|ui| ui.ble = BleState::Error(BleError::AdvertisingDisabled));
+            }
+            BleEvent::Error(e) => self.log(&format!("Bluetooth: {e}")),
+            BleEvent::Write { client, data, mtu } => {
+                let entry = self.clients.entry(client.clone()).or_insert_with(|| Client {
+                    reassembler: Reassembler::default(),
+                    max_payload: mtu.map(|m| m.saturating_sub(3) as usize).unwrap_or(20).max(20),
+                    state: ClientState::Idle,
+                    last_seen: Instant::now(),
+                });
+                entry.last_seen = Instant::now();
+                match entry.reassembler.push(&data) {
+                    Ok(Some(message)) => self.frame(&client, &message),
+                    Ok(None) => {}
+                    Err(e) => self.log(&format!("dropped a broken frame ({e:?})")),
+                }
+            }
+        }
+    }
+
+    fn frame(&mut self, client_id: &ClientId, message: &[u8]) {
+        let frame = match WatchFrame::decode(message) {
+            Ok(frame) => frame,
+            Err(e) => {
+                self.log(&format!("unreadable frame: {e}"));
+                return;
+            }
+        };
+        match frame {
+            WatchFrame::PairHello { sid, watch_id, max_payload, name } => {
+                self.set_max_payload(client_id, max_payload);
+                if self.pairing_until.is_none() {
+                    self.reply(client_id, &PcFrame::PairFail { sid, reason: FailReason::NotOpen });
+                    return;
+                }
+                if self.pairing_client.as_ref().is_some_and(|c| c != client_id) {
+                    self.reply(client_id, &PcFrame::PairFail { sid, reason: FailReason::Busy });
+                    return;
+                }
+                let (pairing, commit) = PcPairing::start(sid, watch_id, max_payload, &name);
+                self.reply(client_id, &commit);
+                if let Some(client) = self.clients.get_mut(client_id) {
+                    client.state = ClientState::Pairing(Box::new(pairing));
+                }
+                self.pairing_client = Some(client_id.clone());
+                self.set_pairing(PairingStage::WatchFound { watch: name });
+            }
+            WatchFrame::PairKey { sid, public, nonce } => {
+                let Some(Client { state: ClientState::Pairing(pairing), .. }) = self.clients.get_mut(client_id) else { return };
+                let watch = pairing.watch_name.clone();
+                match pairing.on_key(sid, public, nonce) {
+                    Ok(reveal) => {
+                        self.reply(client_id, &reveal);
+                        self.set_pairing(PairingStage::EnterCode { watch, attempts_left: wristcue_proto::pairing::ATTEMPTS, wrong: false });
+                    }
+                    Err(e) => {
+                        self.log(&format!("pairing refused: {e:?}"));
+                        self.abort_pairing(client_id, FailReason::ProtocolError);
+                        self.close_pairing(Some(PairingStage::Failed(PairingFailure::Refused)));
+                    }
+                }
+            }
+            WatchFrame::PairDone { sid, mac } => {
+                let Some(Client { state: ClientState::Pairing(pairing), .. }) = self.clients.get_mut(client_id) else { return };
+                let result = pairing.on_done(sid, mac);
+                if let Some(client) = self.clients.get_mut(client_id) {
+                    client.state = ClientState::Idle;
+                }
+                match result {
+                    Ok(paired) => {
+                        let id = config::hex(&paired.watch_id);
+                        if let Err(e) = self.keys.set(&id, &paired.key) {
+                            self.log(&format!("could not store the key: {e}"));
+                            self.close_pairing(Some(PairingStage::Failed(PairingFailure::Storage)));
+                            return;
+                        }
+                        self.config.watches.retain(|w| w.id != id);
+                        self.config.watches.push(WatchEntry { id, name: paired.name.clone(), paired_at: config::now(), last_seen: config::now() });
+                        self.save_config();
+                        self.log(&trf("Paired with {}", &[&paired.name]));
+                        self.close_pairing(Some(PairingStage::Done { watch: paired.name }));
+                    }
+                    Err(e) => {
+                        self.log(&format!("pairing refused: {e:?}"));
+                        self.close_pairing(Some(PairingStage::Failed(PairingFailure::Refused)));
+                    }
+                }
+            }
+            WatchFrame::Hello { sid, watch_id, max_payload, nonce } => {
+                self.set_max_payload(client_id, max_payload);
+                let id = config::hex(&watch_id);
+                let known = self.config.watches.iter().any(|w| w.id == id);
+                let key = if known { self.keys.get(&id) } else { None };
+                let Some(key) = key else {
+                    self.log(tr("A watch this PC doesn't know tried to connect"));
+                    self.reply(client_id, &PcSession::unknown(sid));
+                    return;
+                };
+                let (session, challenge) = PcSession::start(sid, watch_id, max_payload, nonce, &key, &self.config.pc_id_bytes());
+                self.reply(client_id, &challenge);
+                if let Some(client) = self.clients.get_mut(client_id) {
+                    client.state = ClientState::Session(Box::new(session));
+                }
+            }
+            WatchFrame::Auth { sid, mac } => {
+                let Some(Client { state: ClientState::Session(session), .. }) = self.clients.get_mut(client_id) else { return };
+                let watch_id = config::hex(&session.watch_id);
+                match session.on_auth(sid, mac) {
+                    Ok(ready) => {
+                        self.reply(client_id, &ready);
+                        if let Some(watch) = self.config.watches.iter_mut().find(|w| w.id == watch_id) {
+                            watch.last_seen = config::now();
+                            let name = watch.name.clone();
+                            self.save_config();
+                            self.log(&trf("{} connected", &[&name]));
+                        }
+                        self.publish_connected();
+                    }
+                    Err(e) => self.log(&format!("authentication refused: {e:?}")),
+                }
+            }
+            WatchFrame::Command(raw) => {
+                let Some(Client { state: ClientState::Session(session), .. }) = self.clients.get_mut(client_id) else { return };
+                match session.open_command(&raw) {
+                    Ok((counter, command)) => {
+                        let status = self.execute(command);
+                        if command == Command::Bye {
+                            if let Some(client) = self.clients.get_mut(client_id) {
+                                client.state = ClientState::Idle;
+                            }
+                            self.publish_connected();
+                            return;
+                        }
+                        if let Some(status) = status {
+                            let frame = match self.clients.get(client_id) {
+                                Some(Client { state: ClientState::Session(session), .. }) => session.result(counter, status),
+                                _ => return,
+                            };
+                            self.reply(client_id, &frame);
+                        }
+                    }
+                    Err(e) => self.log(&format!("command refused: {e:?}")),
+                }
+            }
+        }
+    }
+
+    fn set_max_payload(&mut self, client_id: &ClientId, max_payload: u16) {
+        if let Some(client) = self.clients.get_mut(client_id) {
+            client.max_payload = (max_payload as usize).clamp(20, wristcue_proto::fragment::MAX_MESSAGE);
+        }
+    }
+
+    /// Carries out a command. `None` means no result frame (pointer movement that worked).
+    fn execute(&mut self, command: Command) -> Option<Status> {
+        let scheme: wristcue_input::KeyScheme = self.config.keys.into();
+        let Some(injector) = self.injector.as_mut() else {
+            return match command {
+                Command::Ping | Command::Bye => Some(Status::Ok),
+                _ => Some(Status::InputUnavailable),
+            };
+        };
+        let result = match command {
+            Command::Next => injector.key(scheme.next()),
+            Command::Previous => injector.key(scheme.previous()),
+            Command::MouseMove { dx, dy } => {
+                // 5 = as sent; 1 = a fifth, 10 = double.
+                let factor = self.config.mouse_speed as f64 / 5.0;
+                let x = dx as f64 * factor + self.remainder.0;
+                let y = dy as f64 * factor + self.remainder.1;
+                self.remainder = (x - x.trunc(), y - y.trunc());
+                injector.pointer_move(x.trunc() as i32, y.trunc() as i32)
+            }
+            Command::MouseButton { button, action } => injector.button(
+                match button {
+                    Button::Left => wristcue_input::MouseButton::Left,
+                    Button::Right => wristcue_input::MouseButton::Right,
+                },
+                match action {
+                    ButtonAction::Click => wristcue_input::ButtonAction::Click,
+                    ButtonAction::Down => wristcue_input::ButtonAction::Down,
+                    ButtonAction::Up => wristcue_input::ButtonAction::Up,
+                },
+            ),
+            Command::Scroll { steps } => injector.scroll(steps as i32),
+            Command::Ping | Command::Bye => Ok(()),
+            Command::Unsupported(_) => return Some(Status::Unsupported),
+        };
+        match (&command, &result) {
+            (Command::Next, Ok(())) => self.log("Next"),
+            (Command::Previous, Ok(())) => self.log("Previous"),
+            (Command::MouseButton { button: Button::Right, .. }, Ok(())) => self.log("Right click"),
+            _ => {}
+        }
+        let status = match result {
+            Ok(()) => Status::Ok,
+            Err(e) => {
+                let status = match &e {
+                    InputError::TargetElevated => Status::Blocked,
+                    InputError::PermissionMissing => Status::PermissionMissing,
+                    InputError::Unavailable(_) => Status::InputUnavailable,
+                    InputError::Failed(_) => Status::Failed,
+                };
+                if e == InputError::PermissionMissing {
+                    self.injector = None;
+                    self.update_ui(|ui| ui.input = InputState::Error(InputError::PermissionMissing));
+                }
+                self.update_ui(|ui| ui.warning = Some((e, Instant::now())));
+                status
+            }
+        };
+        if matches!(command, Command::MouseMove { .. }) {
+            // Movement is not answered unless something went wrong, and then at most once a
+            // second.
+            if status == Status::Ok || self.last_move_error.elapsed() < Duration::from_secs(1) {
+                return None;
+            }
+            self.last_move_error = Instant::now();
+        }
+        Some(status)
+    }
+
+    /// Sends a frame to one watch, in pieces the link can carry.
+    fn reply(&self, client_id: &ClientId, frame: &PcFrame) {
+        let Some(ble) = &self.ble else { return };
+        let payload = self.clients.get(client_id).map(|c| c.max_payload).unwrap_or(20);
+        let limit = ble.notify_limit(client_id).map(|l| l.min(payload)).unwrap_or(payload).max(20);
+        for value in split(&frame.encode(), limit) {
+            ble.notify(client_id, &value);
+        }
+    }
+
+    // MARK: Housekeeping
+
+    fn housekeeping(&mut self) {
+        if let Some(until) = self.pairing_until {
+            if Instant::now() > until {
+                if let Some(client) = self.pairing_client.clone() {
+                    self.abort_pairing(&client, FailReason::Timeout);
+                }
+                self.close_pairing(Some(PairingStage::Failed(PairingFailure::Timeout)));
+            }
+        }
+        let before = self.clients.len();
+        self.clients.retain(|_, c| c.last_seen.elapsed() < CLIENT_TIMEOUT);
+        if self.clients.len() != before {
+            self.publish_connected();
+        }
+    }
+
+    fn publish_connected(&self) {
+        let names: Vec<String> = self
+            .clients
+            .values()
+            .filter_map(|c| match &c.state {
+                ClientState::Session(s) if s.is_ready() => {
+                    let id = config::hex(&s.watch_id);
+                    Some(self.config.watches.iter().find(|w| w.id == id).map(|w| w.name.clone()).unwrap_or_else(|| "Apple Watch".into()))
+                }
+                _ => None,
+            })
+            .collect();
+        self.update_ui(|ui| ui.connected = names);
+    }
+
+    fn save_config(&self) {
+        self.config.save();
+        let config = self.config.clone();
+        self.update_ui(|ui| ui.config = config);
+    }
+
+    fn log(&self, text: &str) {
+        let time = clock();
+        let text = text.to_owned();
+        self.update_ui(|ui| {
+            ui.log.push_front((time, text));
+            ui.log.truncate(LOG_LENGTH);
+        });
+    }
+
+    fn update_ui(&self, change: impl FnOnce(&mut UiState)) {
+        if let Ok(mut ui) = self.shared.lock() {
+            change(&mut ui);
+        }
+        (self.wake)();
+    }
+}
+
+/// Local wall-clock time for the activity log.
+fn clock() -> String {
+    chrono::Local::now().format("%H:%M:%S").to_string()
+}

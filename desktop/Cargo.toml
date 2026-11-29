@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["proto", "ble", "probe"]
+members = ["proto", "ble", "input", "app", "probe"]
 
 [workspace.package]
 version = "0.1.0"
