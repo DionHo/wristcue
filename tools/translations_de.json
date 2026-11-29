@@ -1,5 +1,6 @@
 {
   "WristcueWatch": {
+    "A short tap on your wrist confirms that the computer changed the slide. A longer buzz means it did not answer.": "Ein kurzes Tippen am Handgelenk bestätigt, dass der PC weitergeschaltet hat. Ein längeres Brummen heißt: Er hat nicht geantwortet.",
     "Allow Bluetooth for Slidecue under Settings › Privacy & Security › Bluetooth.": "Erlaube Bluetooth für Slidecue unter Einstellungen › Datenschutz & Sicherheit › Bluetooth.",
     "Back": "Zurück",
     "Back to slides": "Zurück zu den Folien",
@@ -25,7 +26,6 @@
     "Looking for a computer …": "Suche PC …",
     "Looking for the computer …": "Suche den PC …",
     "Looking …": "Suche …",
-    "A short tap on your wrist confirms that the computer changed the slide. A longer buzz means it did not answer.": "Ein kurzes Tippen am Handgelenk bestätigt, dass der PC weitergeschaltet hat. Ein längeres Brummen heißt: Er hat nicht geantwortet.",
     "Mouse pad": "Mauspad",
     "Next": "Weiter",
     "Next slide": "Nächste Folie",
@@ -43,6 +43,7 @@
     "Pairing was cancelled on the computer.": "Die Kopplung wurde am PC abgebrochen.",
     "Permission missing on the computer – allow input in Slidecue": "Freigabe am PC fehlt – Eingaben in Slidecue erlauben",
     "Previous slide": "Vorige Folie",
+    "Quick swipes carry the pointer further than slow ones. Move your finger to the edge and hold it there: the pointer keeps going, faster the further out you hold it.": "Schnelles Wischen bewegt den Zeiger weiter als langsames. Finger an den Rand schieben und dort halten: Der Zeiger fährt weiter, umso schneller, je weiter außen du hältst.",
     "Right click": "Rechtsklick",
     "Session of up to one hour": "Sitzung bis zu einer Stunde",
     "Settings": "Einstellungen",

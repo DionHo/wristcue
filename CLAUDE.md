@@ -71,7 +71,7 @@ before editing. Swift language mode 5.
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository). Everything below is built and
   green in CI; nothing has run on the owner's watch or PCs yet.
-- Watch app 0.2.2: pairing, session, slides, mouse pad, computers/settings, tips,
+- Watch app 0.2.3: pairing, session, slides, mouse pad, computers/settings, tips,
   diagnostics, complication; screenshots from the simulator's demo mode in `docs/screenshots/`.
 - PC app: pairing UI, sessions, input on all three backends, tray, autostart, key store.
   Screenshots of the window (demo mode) in `docs/screenshots/pc-*.png`.
@@ -98,7 +98,17 @@ before editing. Swift language mode 5.
   service changes of other apps' GATT services; the Windows backend no longer rebuilds the
   service while a watch is connected (subscribed and wrote within 30 s), goes back to the
   variant that worked first and resets its retry count after a success. "Copy details" now
-  also lists subscriptions, hello/ready/bye (last 100 lines).
+  also lists subscriptions, hello/ready/bye (last 100 lines). Owner: the link is robust with
+  these versions.
+- Mouse pad (watch 0.2.3 / PC 0.1.3, owner's choice after the research in `docs/RESEARCH.md`):
+  speed-dependent gain on the watch (1.6 → 9 between 40 and 600 pt/s) and a RubberEdge edge
+  zone (outer 18 pt or 15 %; armed only for a finger coming from the middle; speed from the
+  distance to the entry point, 70 units/s per pt; haptic click on entry). Windows and X11
+  now place the pointer absolutely (`PointerTrack` absorbs rounding), so the OS adds no
+  acceleration; the Wayland portal stays relative (assumed unaccelerated, unverified).
+  Watch 0.2.3 and PC 0.1.3 belong together (old PC + new watch = double acceleration).
+  Constants untested on the wrist; tune after the owner tries them. Gyroscope pointer
+  postponed.
 - Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
   the link holds with the wrist down (frontmost state, mindfulness session), haptics while
   dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the

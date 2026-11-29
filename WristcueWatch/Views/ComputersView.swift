@@ -106,6 +106,10 @@ struct TipsView: View {
                     .font(.footnote)
                 Text("A short tap on your wrist confirms that the computer changed the slide. A longer buzz means it did not answer.")
                     .font(.footnote)
+                Text("Mouse pad")
+                    .font(.headline)
+                Text("Quick swipes carry the pointer further than slow ones. Move your finger to the edge and hold it there: the pointer keeps going, faster the further out you hold it.")
+                    .font(.footnote)
             }
             .padding(.horizontal, 4)
         }

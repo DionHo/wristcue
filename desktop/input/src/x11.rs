@@ -10,7 +10,7 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
-use crate::{button_steps, Backend, ButtonAction, InputError, Injector, Key, MouseButton};
+use crate::{button_steps, Backend, ButtonAction, InputError, Injector, Key, MouseButton, PointerTrack};
 
 // Keysyms from X11/keysymdef.h.
 const XK_PRIOR: u32 = 0xff55;
@@ -21,7 +21,10 @@ const XK_RIGHT: u32 = 0xff53;
 pub(crate) struct XTestInjector {
     conn: RustConnection,
     root: Window,
+    /// Root window size in pixels.
+    size: (i32, i32),
     keycodes: HashMap<u32, u8>,
+    pointer: PointerTrack,
 }
 
 impl XTestInjector {
@@ -31,6 +34,7 @@ impl XTestInjector {
             .map_err(failed)?
             .ok_or_else(|| InputError::Unavailable("the X server has no XTest extension".into()))?;
         let root = conn.setup().roots[screen].root;
+        let size = (i32::from(conn.setup().roots[screen].width_in_pixels), i32::from(conn.setup().roots[screen].height_in_pixels));
         let min = conn.setup().min_keycode;
         let max = conn.setup().max_keycode;
         let mapping = conn.get_keyboard_mapping(min, max - min + 1).map_err(failed)?.reply().map_err(failed)?;
@@ -43,7 +47,7 @@ impl XTestInjector {
                 }
             }
         }
-        Ok(Self { conn, root, keycodes })
+        Ok(Self { conn, root, size, keycodes, pointer: PointerTrack::default() })
     }
 
     fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) -> Result<(), InputError> {
@@ -75,8 +79,12 @@ impl Injector for XTestInjector {
     }
 
     fn pointer_move(&mut self, dx: i32, dy: i32) -> Result<(), InputError> {
-        // detail 1 = relative motion.
-        self.fake(MOTION_NOTIFY_EVENT, 1, dx.clamp(-32768, 32767) as i16, dy.clamp(-32768, 32767) as i16)?;
+        // Absolute (detail 0): relative XTest motion goes through the X server's pointer
+        // acceleration, which would come on top of the watch's own curve.
+        let here = self.conn.query_pointer(self.root).map_err(failed)?.reply().map_err(failed)?;
+        let current = (i32::from(here.root_x), i32::from(here.root_y));
+        let (x, y) = self.pointer.step(current, dx, dy, (0, 0, self.size.0 - 1, self.size.1 - 1));
+        self.fake(MOTION_NOTIFY_EVENT, 0, x as i16, y as i16)?;
         self.flush()
     }
 

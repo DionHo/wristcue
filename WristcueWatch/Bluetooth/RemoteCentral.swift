@@ -155,6 +155,8 @@ final class RemoteCentral: NSObject, ObservableObject {
     /// Commands waiting for their result, for haptic confirmation and dead-link detection.
     private var pending: [UInt32: (command: Command, sent: Date)] = [:]
     private var pendingMove = (dx: 0.0, dy: 0.0)
+    /// Pointer speed from the mouse pad's edge zone, in units per second, added every tick.
+    private var edgeVelocity = (dx: 0.0, dy: 0.0)
 
     var crownEnabled: Bool {
         UserDefaults.standard.object(forKey: "crown.enabled") as? Bool ?? true
@@ -320,27 +322,45 @@ final class RemoteCentral: NSObject, ObservableObject {
         send(.scroll(Int8(clamping: steps)))
     }
 
-    /// Finger movement on the mouse pad, in points. Collected and sent 30 times a second.
+    /// Finger movement on the mouse pad, in units for the PC. Collected and sent 30 times a
+    /// second.
     func move(dx: Double, dy: Double) {
         pendingMove.dx += dx
         pendingMove.dy += dy
-        if mouseTimer == nil {
-            mouseTimer = Timer.scheduledTimer(withTimeInterval: Timing.mouseInterval, repeats: true) { [weak self] _ in
-                self?.flushMove()
-            }
+        startMouseTimer()
+    }
+
+    /// Keeps the pointer moving at this speed (units per second) while the finger rests in
+    /// the mouse pad's edge zone; zero stops it.
+    func setEdgeVelocity(dx: Double, dy: Double) {
+        edgeVelocity = (dx, dy)
+        if dx != 0 || dy != 0 {
+            startMouseTimer()
+        }
+    }
+
+    private func startMouseTimer() {
+        guard mouseTimer == nil else { return }
+        mouseTimer = Timer.scheduledTimer(withTimeInterval: Timing.mouseInterval, repeats: true) { [weak self] _ in
+            self?.flushMove()
         }
     }
 
     private func flushMove() {
+        pendingMove.dx += edgeVelocity.dx * Timing.mouseInterval
+        pendingMove.dy += edgeVelocity.dy * Timing.mouseInterval
         let dx = pendingMove.dx.rounded(.towardZero)
         let dy = pendingMove.dy.rounded(.towardZero)
         guard dx != 0 || dy != 0 else {
-            mouseTimer?.invalidate()
-            mouseTimer = nil
+            if edgeVelocity.dx == 0, edgeVelocity.dy == 0 {
+                mouseTimer?.invalidate()
+                mouseTimer = nil
+            }
             return
         }
         guard let active, let rx = active.rx, let session, link == .ready else {
             pendingMove = (0, 0)
+            edgeVelocity = (0, 0)
             mouseTimer?.invalidate()
             mouseTimer = nil
             return
@@ -408,6 +428,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         pairingTarget = nil
         pending.removeAll()
         pendingMove = (0, 0)
+        edgeVelocity = (0, 0)
         mouseTimer?.invalidate()
         mouseTimer = nil
     }

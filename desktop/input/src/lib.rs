@@ -110,7 +110,8 @@ impl fmt::Display for Backend {
 
 pub trait Injector: Send {
     fn key(&mut self, key: Key) -> Result<(), InputError>;
-    /// Relative pointer movement in device units.
+    /// Pointer movement in pixels. Windows and X11 place the pointer absolutely, so the
+    /// system's pointer acceleration does not come on top of the watch's own curve.
     fn pointer_move(&mut self, dx: i32, dy: i32) -> Result<(), InputError>;
     fn button(&mut self, button: MouseButton, action: ButtonAction) -> Result<(), InputError>;
     /// Wheel steps; positive scrolls up (away from the user).
@@ -157,6 +158,39 @@ pub fn open(options: OpenOptions) -> Result<Opened, InputError> {
     }
 }
 
+/// Follows the pointer for backends that place it absolutely. Going on from where our last
+/// move put it, rather than from where the system reports it, keeps a pixel lost to rounding
+/// from adding up; a bigger difference means the real mouse moved, and that position wins.
+#[derive(Debug, Default)]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+pub(crate) struct PointerTrack {
+    last: Option<(i32, i32)>,
+}
+
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+impl PointerTrack {
+    /// Where a move by (dx, dy) from `current` ends, kept inside `bounds`
+    /// (left, top, right, bottom, inclusive).
+    pub(crate) fn step(&mut self, current: (i32, i32), dx: i32, dy: i32, bounds: (i32, i32, i32, i32)) -> (i32, i32) {
+        let from = match self.last {
+            Some((x, y)) if (x - current.0).abs() <= 1 && (y - current.1).abs() <= 1 => (x, y),
+            _ => current,
+        };
+        let to = ((from.0 + dx).clamp(bounds.0, bounds.2), (from.1 + dy).clamp(bounds.1, bounds.3));
+        self.last = Some(to);
+        to
+    }
+}
+
+/// Windows: a pixel offset within `size` pixels to the 0..=65535 range of absolute input.
+/// Rounded up, so that mapping back (offset × size / 65536, rounded down or to nearest)
+/// lands on the same pixel.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn normalise(offset: i32, size: i32) -> i32 {
+    let size = i64::from(size.max(1));
+    ((i64::from(offset) * 65536 + size - 1) / size).clamp(0, 65535) as i32
+}
+
 /// Presses and releases a key, or clicks: the common sequences, for the backends.
 pub(crate) fn button_steps(action: ButtonAction) -> &'static [bool] {
     match action {
@@ -175,5 +209,29 @@ mod tests {
         assert_eq!(KeyScheme::PageKeys.next(), Key::PageDown);
         assert_eq!(KeyScheme::Arrows.previous(), Key::Left);
         assert_eq!(button_steps(ButtonAction::Click), &[true, false]);
+    }
+
+    #[test]
+    fn normalised_coordinates_map_back_to_the_same_pixel() {
+        for size in [800, 1366, 1920, 2560, 3440, 3840, 5760] {
+            for pixel in 0..size {
+                let n = i64::from(normalise(pixel, size));
+                let size = i64::from(size);
+                assert_eq!(n * size / 65536, i64::from(pixel), "floor, {size}");
+                assert_eq!((n * size + 32768) / 65536, i64::from(pixel), "nearest, {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn pointer_track_absorbs_rounding_but_follows_the_mouse() {
+        let bounds = (0, 0, 1919, 1079);
+        let mut track = PointerTrack::default();
+        assert_eq!(track.step((100, 100), 5, 0, bounds), (105, 100));
+        // The system put the pointer a pixel short: keep going from our own position.
+        assert_eq!(track.step((104, 100), 5, 0, bounds), (110, 100));
+        // The real mouse moved: start from there.
+        assert_eq!(track.step((500, 300), 5, 0, bounds), (505, 300));
+        assert_eq!(track.step((505, 300), 5000, -5000, bounds), (1919, 0));
     }
 }

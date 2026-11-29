@@ -431,6 +431,16 @@
         }
       }
     },
+    "Quick swipes carry the pointer further than slow ones. Move your finger to the edge and hold it there: the pointer keeps going, faster the further out you hold it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schnelles Wischen bewegt den Zeiger weiter als langsames. Finger an den Rand schieben und dort halten: Der Zeiger fährt weiter, umso schneller, je weiter außen du hältst."
+          }
+        }
+      }
+    },
     "Right click": {
       "localizations": {
         "de": {

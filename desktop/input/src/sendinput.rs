@@ -4,30 +4,34 @@
 
 use std::mem::size_of;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, POINT};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_LEFT,
-    VK_NEXT, VK_PRIOR, VK_RIGHT,
+    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+};
 
-use crate::{button_steps, Backend, ButtonAction, InputError, Injector, Key, MouseButton};
+use crate::{button_steps, normalise, Backend, ButtonAction, InputError, Injector, Key, MouseButton, PointerTrack};
 
 const WHEEL_DELTA: i32 = 120;
 
 pub(crate) struct SendInputInjector {
     /// An elevated Slidecue reaches elevated windows too; then no check is needed.
     self_elevated: bool,
+    pointer: PointerTrack,
 }
 
 impl SendInputInjector {
     pub(crate) fn new() -> Self {
         let self_elevated = unsafe { is_elevated(GetCurrentProcess()) }.unwrap_or(false);
-        Self { self_elevated }
+        Self { self_elevated, pointer: PointerTrack::default() }
     }
 
     fn check_target(&self) -> Result<(), InputError> {
@@ -121,9 +125,21 @@ impl Injector for SendInputInjector {
     }
 
     fn pointer_move(&mut self, dx: i32, dy: i32) -> Result<(), InputError> {
-        // Relative moves are subject to the user's pointer speed and acceleration
-        // settings, which is what a touchpad user expects.
-        self.send(&[mouse_input(dx, dy, 0, MOUSEEVENTF_MOVE)])
+        // Absolute: Windows applies the pointer speed and "Enhance pointer precision" to
+        // relative moves, which would come on top of the watch's acceleration curve.
+        let mut cursor = POINT::default();
+        unsafe { GetCursorPos(&mut cursor) }.map_err(|e| InputError::Failed(format!("pointer position: {}", e.message())))?;
+        let (left, top, width, height) = unsafe {
+            (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+            )
+        };
+        let (x, y) = self.pointer.step((cursor.x, cursor.y), dx, dy, (left, top, left + width - 1, top + height - 1));
+        let flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        self.send(&[mouse_input(normalise(x - left, width), normalise(y - top, height), 0, flags)])
     }
 
     fn button(&mut self, button: MouseButton, action: ButtonAction) -> Result<(), InputError> {
