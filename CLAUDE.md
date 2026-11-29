@@ -86,8 +86,11 @@ before editing. Swift language mode 5.
   the unpackaged process. Fix (watch 0.2.1, PC 0.1.1): fallback service UUID `D5B8` (16-bit,
   not SIG-assigned); Windows tries 128-bit, then `D5B8`, then extended advertising, judging
   each after 3 s; the watch scans for both. The probe now surveys all six variants (5 s
-  each, `RESULT n/6` lines) and keeps the first that starts. Next: owner runs the new probe
-  and app; then the hardware checklist.
+  each, `RESULT n/6` lines) and keeps the first that starts. Probe 0.1.1 on the owner's PC:
+  128-bit aborted, `D5B8` started, extended (128-bit) aborted, Heart Rate started, the two
+  non-discoverable ones stay "created"; the 16-bit starts log Aborted and Started in the same
+  instant. TestFlight build of watch 0.2.1 uploaded. Next: Slidecue.exe + watch 0.2.1, then
+  the hardware checklist.
 - Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
   the link holds with the wrist down (frontmost state, mindfulness session), haptics while
   dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the

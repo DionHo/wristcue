@@ -70,7 +70,8 @@ Slide Please, Slides Remote, Clicker – Presentation Remote, Slideshow Remote, 
   the driver refuses the longer advertisement. Not verified why: a guess is the 31-byte
   legacy packet, since nRF Connect also listed an unknown 128-bit service
   (`3E1D50CD-7E3E-427D-8E1C-B78AA87FE624`, origin not found) on this PC. Consequence: the
-  16-bit fallback service UUID (`docs/PROTOCOL.md`).
+  16-bit fallback service UUID (`docs/PROTOCOL.md`). Probe 0.1.1 confirmed it: the fallback
+  `D5B8` starts; extended advertising (1M secondary PHY) with the 128-bit UUID aborts too.
 - Crates: btleplug and bluest are central-only; ble-peripheral-rust ignores advertising UUIDs
   on Windows; bluster has no Windows backend; blew is AGPL without Windows; SimpleBLE is BUSL.
   Hence own thin backends on `windows` 0.62 and `bluer` 0.17.
