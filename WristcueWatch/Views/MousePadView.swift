@@ -126,12 +126,13 @@ struct TouchpadGesture {
     private static let slowSpeed: Double = 40
     private static let fastSpeed: Double = 600
 
-    /// Width of the edge zone inside the pad's border; everything beyond the border counts too.
-    private static let edgeBand: Double = 18
+    /// Width of the edge zone inside the pad's border; everything beyond the border counts
+    /// too. Narrow, because a fingertip's centre stays well away from where it touches.
+    private static let edgeBand: Double = 6
     /// Distance from the entry point (points) that does nothing yet, against creeping.
     private static let edgeDeadZone: Double = 2
     /// Pointer speed per point of distance beyond the dead zone, in units per second.
-    private static let edgeRate: Double = 70
+    private static let edgeRate: Double = 21
     private static let edgeMaxDistance: Double = 26
 
     private var start: Date?
@@ -257,11 +258,9 @@ struct TouchpadGesture {
     private static func inEdge(_ point: CGPoint, _ size: CGSize) -> Bool {
         let width = Double(size.width)
         let height = Double(size.height)
-        // Narrower on the small watch, so the middle stays usable.
-        let band = min(edgeBand, 0.15 * min(width, height))
-        guard band > 0 else { return false }
+        guard width > 2 * edgeBand, height > 2 * edgeBand else { return false }
         let x = Double(point.x)
         let y = Double(point.y)
-        return x < band || y < band || x > width - band || y > height - band
+        return x < edgeBand || y < edgeBand || x > width - edgeBand || y > height - edgeBand
     }
 }
