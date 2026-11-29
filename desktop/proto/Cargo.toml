@@ -1,0 +1,25 @@
+[package]
+name = "wristcue-proto"
+description = "Slidecue protocol: frames, fragmentation, pairing and session crypto (no I/O)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The watch's half of the protocol, used by the tests to run complete exchanges and by
+# tools that simulate a watch.
+watch-side = []
+
+[dependencies]
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+sha2 = "0.11"
+hmac = "0.13"
+hkdf = "0.13"
+subtle = "2.6"
+getrandom = "0.4"
+
+[dev-dependencies]
+serde_json = "1"
+hex = "0.4"
+wristcue-proto = { path = ".", features = ["watch-side"] }
