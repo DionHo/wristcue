@@ -12,7 +12,6 @@ struct MousePadView: View {
     @State private var crown = 0.0
     @State private var crownStep = 0
     @State private var gesture = TouchpadGesture()
-    @State private var padSize = CGSize.zero
 
     var body: some View {
         VStack(spacing: 6) {
@@ -82,15 +81,11 @@ struct MousePadView: View {
                 .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { size in
-                padSize = size
-            }
             .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                // Global coordinates: the edge zone is measured from the display's edges.
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .onChanged { value in
-                        gesture.changed(value, in: padSize, remote: remote)
+                        gesture.changed(value, remote: remote)
                     }
                     .onEnded { value in
                         gesture.ended(value, remote: remote)
@@ -109,7 +104,8 @@ struct MousePadView: View {
 ///
 /// The pad is small, so two things make up for it (docs/RESEARCH.md, "Pointing on a small
 /// touch surface"): the gain rises with finger speed (pointer acceleration), and the outer
-/// band works like RubberEdge (Casiez et al. 2007): once the finger has moved into it, its
+/// band of the display works like RubberEdge (Casiez et al. 2007): once the finger has moved
+/// into it, its
 /// distance from the entry point sets a speed at which the pointer keeps moving, like a
 /// rubber band. It starts at zero, so there is no jump, and moving the finger steers it.
 struct TouchpadGesture {
@@ -126,9 +122,9 @@ struct TouchpadGesture {
     private static let slowSpeed: Double = 40
     private static let fastSpeed: Double = 600
 
-    /// Width of the edge zone inside the pad's border; everything beyond the border counts
-    /// too. Narrow, because a fingertip's centre stays well away from where it touches.
-    private static let edgeBand: Double = 6
+    /// Width of the edge zone along the display's edges (not the pad's): the pad leaves
+    /// room around it, and a fingertip's centre stays well away from where it touches.
+    private static let edgeBand: Double = 18
     /// Distance from the entry point (points) that does nothing yet, against creeping.
     private static let edgeDeadZone: Double = 2
     /// Pointer speed per point of distance beyond the dead zone, in units per second.
@@ -144,12 +140,9 @@ struct TouchpadGesture {
     private var dragging = false
     private var lastTapEnd: Date?
     private var pendingClick: DispatchWorkItem?
-    /// The edge zone only reacts to a finger that came from the middle, not to one put down
-    /// at the edge.
-    private var edgeArmed = false
     private var edgeAnchor: CGPoint?
 
-    mutating func changed(_ value: DragGesture.Value, in size: CGSize, remote: RemoteCentral) {
+    mutating func changed(_ value: DragGesture.Value, remote: RemoteCentral) {
         guard let previous = last, start != nil else {
             // Finger down.
             start = Date()
@@ -157,7 +150,6 @@ struct TouchpadGesture {
             lastTime = value.time
             speed = 0
             travelled = 0
-            edgeArmed = !Self.inEdge(value.location, size)
             edgeAnchor = nil
             if let click = pendingClick, let tapEnd = lastTapEnd, Date().timeIntervalSince(tapEnd) < Self.clickDelay {
                 click.cancel()
@@ -183,7 +175,7 @@ struct TouchpadGesture {
         }
         let gain = Self.gain(at: speed)
         remote.move(dx: dx * gain, dy: dy * gain)
-        followEdge(value.location, in: size, remote: remote)
+        followEdge(value.location, remote: remote)
     }
 
     mutating func ended(_ value: DragGesture.Value, remote: RemoteCentral) {
@@ -193,7 +185,6 @@ struct TouchpadGesture {
             lastTime = nil
             travelled = 0
             followsTap = false
-            edgeArmed = false
             edgeAnchor = nil
         }
         remote.setEdgeVelocity(dx: 0, dy: 0)
@@ -224,16 +215,16 @@ struct TouchpadGesture {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.clickDelay, execute: click)
     }
 
-    private mutating func followEdge(_ point: CGPoint, in size: CGSize, remote: RemoteCentral) {
-        guard Self.inEdge(point, size) else {
-            edgeArmed = true
+    private mutating func followEdge(_ point: CGPoint, remote: RemoteCentral) {
+        // Every touch starts on the pad (the gesture only begins there), which is all the
+        // edge zone asks for; it sits mostly outside the pad.
+        guard Self.inEdge(point) else {
             if edgeAnchor != nil {
                 edgeAnchor = nil
                 remote.setEdgeVelocity(dx: 0, dy: 0)
             }
             return
         }
-        guard edgeArmed else { return }
         guard let anchor = edgeAnchor else {
             edgeAnchor = point
             WKInterfaceDevice.current().play(.click)
@@ -255,9 +246,11 @@ struct TouchpadGesture {
         return slowGain + (fastGain - slowGain) * t * t * (3 - 2 * t)
     }
 
-    private static func inEdge(_ point: CGPoint, _ size: CGSize) -> Bool {
-        let width = Double(size.width)
-        let height = Double(size.height)
+    /// `point` in global coordinates, which on the watch are the display's.
+    private static func inEdge(_ point: CGPoint) -> Bool {
+        let screen = WKInterfaceDevice.current().screenBounds
+        let width = Double(screen.width)
+        let height = Double(screen.height)
         guard width > 2 * edgeBand, height > 2 * edgeBand else { return false }
         let x = Double(point.x)
         let y = Double(point.y)

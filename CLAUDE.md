@@ -71,7 +71,7 @@ before editing. Swift language mode 5.
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository). Everything below is built and
   green in CI; nothing has run on the owner's watch or PCs yet.
-- Watch app 0.2.4: pairing, session, slides, mouse pad, computers/settings, tips,
+- Watch app 0.2.5: pairing, session, slides, mouse pad, computers/settings, tips,
   diagnostics, complication; screenshots from the simulator's demo mode in `docs/screenshots/`.
 - PC app: pairing UI, sessions, input on all three backends, tray, autostart, key store.
   Screenshots of the window (demo mode) in `docs/screenshots/pc-*.png`.
@@ -110,6 +110,9 @@ before editing. Swift language mode 5.
   Gyroscope pointer postponed. Owner's first try: edge zone far too wide (reached almost to
   the middle) and edge motion far too fast (~30 % would do) → watch 0.2.4: band 6 pt inside
   the pad (plus everything outside), 21 units/s per pt. Merged to `main` at 88930d3 (0.2.3).
+  Owner's next call → watch 0.2.5: the zone is measured from the *display's* edges (18 pt,
+  global coordinates vs. `screenBounds`), so it lies mostly outside the pad; any touch that
+  starts on the pad may use it (no more "armed only from the middle").
 - Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
   the link holds with the wrist down (frontmost state, mindfulness session), haptics while
   dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the
