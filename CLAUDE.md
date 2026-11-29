@@ -84,9 +84,10 @@ before editing. Swift language mode 5.
   window is hidden, SendInput into PowerPoint, the elevation check.
 - Double Tap works on the Next button only; the mouse pad has no Double Tap (the API needs a
   visible button and would clash with the touch area).
-- TestFlight: the workflow runs; the first run stopped at the missing secrets (expected).
-  Owner's to-dos: set the four secrets in this repository, register the three bundle IDs,
-  create the App Store Connect record "Slidecue" (`docs/DEPLOYMENT.md`, steps 1–3).
+- TestFlight: the first run stopped at the missing secrets (expected). On 2026-11-29 the
+  owner set the four secrets, registered the three bundle IDs and created the App Store
+  Connect record "Slidecue" (`docs/DEPLOYMENT.md`, steps 1–3); first upload attempted with
+  version 0.2.0.
 
 ## Conventions
 
