@@ -121,12 +121,20 @@ enum Variant {
     Default,
     /// Connectable without the UUID: diagnostic only (the probe).
     ConnectableOnly,
+    /// Diagnostic only: our characteristics under the standard 16-bit Heart Rate service
+    /// UUID, as Microsoft's Bluetooth LE Explorer advertises it. If this starts where the
+    /// 128-bit UUID aborts, the driver chokes on the longer advertisement, not on the
+    /// unpackaged process.
+    HeartRateUuid,
 }
+
+/// The Bluetooth SIG Heart Rate service (0x180D) as a full 128-bit UUID.
+const HEART_RATE_SERVICE: u128 = 0x0000180D_0000_1000_8000_00805F9B34FB;
 
 impl Variant {
     fn list(diagnostic: bool) -> &'static [Variant] {
         if diagnostic {
-            &[Variant::ConnectableDiscoverable, Variant::ConnectableDiscoverableExtended, Variant::Default, Variant::ConnectableOnly]
+            &[Variant::ConnectableDiscoverable, Variant::HeartRateUuid, Variant::ConnectableDiscoverableExtended, Variant::Default, Variant::ConnectableOnly]
         } else {
             &[Variant::ConnectableDiscoverable, Variant::ConnectableDiscoverableExtended, Variant::Default]
         }
@@ -138,6 +146,7 @@ impl Variant {
             Variant::ConnectableDiscoverableExtended => "connectable + discoverable, extended advertising (Bluetooth 5)",
             Variant::Default => "Windows defaults",
             Variant::ConnectableOnly => "connectable only, without service UUID (diagnostic)",
+            Variant::HeartRateUuid => "connectable + discoverable with the 16-bit Heart Rate UUID like LE Explorer (diagnostic)",
         }
     }
 }
@@ -240,7 +249,8 @@ impl Service {
             return Err(BleError::PoweredOff);
         }
 
-        let result = GattServiceProvider::CreateAsync(GUID::from_u128(spec.service))
+        let service_uuid = if variant == Variant::HeartRateUuid { HEART_RATE_SERVICE } else { spec.service };
+        let result = GattServiceProvider::CreateAsync(GUID::from_u128(service_uuid))
             .and_then(|op| op.join())
             .map_err(winrt)?;
         check(result.Error().map_err(winrt)?)?;
@@ -348,7 +358,7 @@ impl Service {
 
         let _ = events.send(BleEvent::Log(format!("starting advertising: {}", variant.describe())));
         match variant {
-            Variant::ConnectableDiscoverable | Variant::ConnectableDiscoverableExtended | Variant::ConnectableOnly => {
+            Variant::ConnectableDiscoverable | Variant::ConnectableDiscoverableExtended | Variant::ConnectableOnly | Variant::HeartRateUuid => {
                 let params = GattServiceProviderAdvertisingParameters::new().map_err(winrt)?;
                 // Both must be set for the watch: only a connectable, discoverable provider
                 // puts the service UUID into the advertisement, and the watch scans for it.
