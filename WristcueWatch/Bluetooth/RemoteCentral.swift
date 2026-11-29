@@ -1,0 +1,884 @@
+import Combine
+import CoreBluetooth
+import Foundation
+import WatchKit
+import WristcueKit
+
+enum BluetoothAvailability: Equatable {
+    case unknown
+    case ready
+    case poweredOff
+    case unauthorized
+    case unsupported
+}
+
+/// The link to the current PC.
+enum LinkPhase: Equatable {
+    /// Nothing paired, or the app is off screen.
+    case idle
+    /// Scanning for a paired PC; it may not be running or in range.
+    case searching
+    case connecting
+    /// Connected, proving the pairing to each other.
+    case authenticating
+    case ready
+    /// The PC no longer has a key for this watch (unpaired there).
+    case unknownToComputer
+}
+
+enum PairingFailure: Equatable {
+    case wrongCode
+    case timeout
+    case cancelledOnComputer
+    case notOpen
+    case busy
+    case protocolError
+    case connectionLost
+}
+
+enum PairingPhase: Equatable {
+    /// Looking for PCs whose "Pair watch" window is open.
+    case searching
+    case exchanging(name: String)
+    case showingCode(name: String, code: Int, attemptsLeft: Int?)
+    case paired(name: String)
+    case failed(PairingFailure)
+}
+
+enum RemoteMode {
+    case slides
+    case mouse
+}
+
+/// A PC seen while pairing whose pairing window is open.
+struct OpenComputer: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+}
+
+/// A warning the PC sent back for a command, shown for a few seconds.
+struct ComputerWarning: Equatable {
+    let status: CommandStatus
+    let time: Date
+}
+
+/// Owns the Bluetooth LE link to the PC: scanning for the Slidecue service, reading the
+/// info characteristic to recognise paired PCs, pairing, the authenticated session,
+/// commands, keep-alive and reconnects.
+///
+/// Everything runs on the main queue (the central manager is created with `queue: nil`).
+/// Windows gives its advertisement a new random address each time, so PCs are recognised
+/// by the PC id in their info characteristic, never by a remembered peripheral identifier.
+final class RemoteCentral: NSObject, ObservableObject {
+    // MARK: Published state
+
+    @Published private(set) var bluetooth: BluetoothAvailability = .unknown
+    @Published private(set) var link: LinkPhase = .idle
+    @Published private(set) var computers: [PairedComputer] = []
+    /// The PC the link is for (or being searched for).
+    @Published private(set) var current: PairedComputer?
+    @Published private(set) var pairing: PairingPhase?
+    @Published private(set) var openComputers: [OpenComputer] = []
+    @Published private(set) var warning: ComputerWarning?
+    @Published var mode: RemoteMode = .slides
+
+    let diagnostics = DiagnosticsLog()
+
+    // MARK: Private state
+
+    private enum Timing {
+        static let keepAliveInterval: TimeInterval = 10
+        /// No frame from the PC for this long: the link is dead even if not reported.
+        static let deadLinkTimeout: TimeInterval = 25
+        static let setupTimeout: TimeInterval = 15
+        static let pairingTimeout: TimeInterval = 120
+        static let resultTimeout: TimeInterval = 1.5
+        static let mouseInterval: TimeInterval = 1.0 / 30
+    }
+
+    private enum GATT {
+        static let service = CBUUID(string: WristcueProtocol.serviceUUID)
+        static let info = CBUUID(string: WristcueProtocol.infoUUID)
+        static let rx = CBUUID(string: WristcueProtocol.rxUUID)
+        static let tx = CBUUID(string: WristcueProtocol.txUUID)
+    }
+
+    /// One connected peripheral and what is known about it.
+    private final class Link {
+        let peripheral: CBPeripheral
+        var info: PCInfo?
+        var infoCharacteristic: CBCharacteristic?
+        var rx: CBCharacteristic?
+        var tx: CBCharacteristic?
+        var reassembler = Reassembler()
+
+        init(peripheral: CBPeripheral) {
+            self.peripheral = peripheral
+        }
+
+        var writeLimit: Int {
+            max(20, min(peripheral.maximumWriteValueLength(for: .withoutResponse), Fragments.maxMessage))
+        }
+    }
+
+    private let store = ComputerStore()
+    private var central: CBCentralManager?
+    private var demo: String?
+    private lazy var runtime = RuntimeSessionKeeper { [weak self] in self?.diagnostics.add($0) }
+
+    private var links: [UUID: Link] = [:]
+    /// Peripherals that turned out not to be a paired PC during this scan.
+    private var ignored: Set<UUID> = []
+    /// The link used for the session or the pairing.
+    private var active: Link?
+    private var session: WatchSession?
+    private var watchPairing: WatchPairing?
+    private var pairingTarget: UUID?
+
+    private var appIsActive = true
+    private var housekeeping: Timer?
+    private var mouseTimer: Timer?
+    private var phaseSince = Date()
+    private var pairingStarted = Date()
+    private var lastSent = Date.distantPast
+    private var lastReceived = Date.distantPast
+    private var consecutiveFailures = 0
+    private var reconnectScheduled = false
+    /// Commands waiting for their result, for haptic confirmation and dead-link detection.
+    private var pending: [UInt32: (command: Command, sent: Date)] = [:]
+    private var pendingMove = (dx: 0.0, dy: 0.0)
+
+    var crownEnabled: Bool {
+        UserDefaults.standard.object(forKey: "crown.enabled") as? Bool ?? true
+    }
+
+    var keepAwakeEnabled: Bool {
+        UserDefaults.standard.object(forKey: "runtime.enabled") as? Bool ?? true
+    }
+
+    // MARK: Lifecycle
+
+    override init() {
+        super.init()
+        computers = store.load()
+        current = computers.first
+        if let scenario = UserDefaults.standard.string(forKey: "SlidecueDemo") {
+            demo = scenario
+            startDemo(scenario)
+            return
+        }
+        central = CBCentralManager(delegate: self, queue: nil)
+        housekeeping = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.tick()
+        }
+    }
+
+    private var isPoweredOn: Bool {
+        central?.state == .poweredOn
+    }
+
+    /// Called from the scene phase. The link exists while the app is active or shown dimmed
+    /// with the wrist down (inactive); in the background it is closed and the PC told so.
+    func setAppActive(_ active: Bool) {
+        guard active != appIsActive else { return }
+        appIsActive = active
+        guard demo == nil else { return }
+        if active {
+            diagnostics.add("on screen")
+            consecutiveFailures = 0
+            resume()
+        } else {
+            diagnostics.add("off screen, closing link")
+            send(.bye)
+            runtime.stop()
+            // A moment for Bye to go out before the connection is cancelled.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, !self.appIsActive else { return }
+                self.tearDown(reason: "background")
+                self.setLink(.idle)
+            }
+            ProcessInfo.processInfo.performExpiringActivity(withReason: "Close the link") { expired in
+                if !expired {
+                    Thread.sleep(forTimeInterval: 0.5)
+                }
+            }
+        }
+    }
+
+    /// Makes sure whatever should happen is happening: pairing scan, or the link to a PC.
+    private func resume() {
+        guard isPoweredOn, appIsActive else { return }
+        if pairing != nil {
+            scan()
+        } else if active == nil, !computers.isEmpty, link != .unknownToComputer {
+            setLink(.searching)
+            scan()
+        }
+    }
+
+    private func scan() {
+        guard let central, isPoweredOn, !central.isScanning else { return }
+        ignored.removeAll()
+        central.scanForPeripherals(withServices: [GATT.service], options: nil)
+        diagnostics.add(pairing != nil ? "scanning for PCs to pair" : "scanning for \(current?.name ?? "PC")")
+    }
+
+    private func stopScan() {
+        if let central, isPoweredOn, central.isScanning {
+            central.stopScan()
+        }
+    }
+
+    private func setLink(_ phase: LinkPhase) {
+        if link != phase {
+            link = phase
+            phaseSince = Date()
+        }
+    }
+
+    // MARK: Actions from the UI
+
+    func startPairing() {
+        guard demo == nil else { return }
+        diagnostics.add("pairing started")
+        tearDown(reason: "pairing")
+        pairing = .searching
+        openComputers = []
+        pairingStarted = Date()
+        mode = .slides
+        resume()
+    }
+
+    func cancelPairing() {
+        guard pairing != nil else { return }
+        diagnostics.add("pairing cancelled")
+        tearDown(reason: "pairing cancelled")
+        pairing = nil
+        openComputers = []
+        resume()
+    }
+
+    func pair(with computer: OpenComputer) {
+        guard let link = links[computer.id] else { return }
+        beginPairing(on: link)
+    }
+
+    /// Makes `computer` the one to connect to and reconnects.
+    func select(_ computer: PairedComputer) {
+        guard demo == nil, computer.id != current?.id || link != .ready else { return }
+        current = computer
+        tearDown(reason: "switching PC")
+        setLink(.idle)
+        resume()
+    }
+
+    func forget(_ computer: PairedComputer) {
+        store.deleteKey(for: computer.id)
+        computers.removeAll { $0.id == computer.id }
+        store.save(computers)
+        if current?.id == computer.id {
+            tearDown(reason: "forgot PC")
+            current = computers.first
+            setLink(computers.isEmpty ? .idle : .searching)
+            resume()
+        }
+    }
+
+    /// Back from "the PC doesn't know this watch": try again (maybe it was paired anew).
+    func retryLink() {
+        setLink(.idle)
+        resume()
+    }
+
+    func next() {
+        send(.next)
+    }
+
+    func previous() {
+        send(.previous)
+    }
+
+    func click(_ button: MouseButton = .left) {
+        send(.mouseButton(button, .click))
+    }
+
+    func press(_ action: ButtonAction) {
+        send(.mouseButton(.left, action))
+    }
+
+    func scroll(_ steps: Int) {
+        guard steps != 0 else { return }
+        send(.scroll(Int8(clamping: steps)))
+    }
+
+    /// Finger movement on the mouse pad, in points. Collected and sent 30 times a second.
+    func move(dx: Double, dy: Double) {
+        pendingMove.dx += dx
+        pendingMove.dy += dy
+        if mouseTimer == nil {
+            mouseTimer = Timer.scheduledTimer(withTimeInterval: Timing.mouseInterval, repeats: true) { [weak self] _ in
+                self?.flushMove()
+            }
+        }
+    }
+
+    private func flushMove() {
+        let dx = pendingMove.dx.rounded(.towardZero)
+        let dy = pendingMove.dy.rounded(.towardZero)
+        guard dx != 0 || dy != 0 else {
+            mouseTimer?.invalidate()
+            mouseTimer = nil
+            return
+        }
+        guard let active, let rx = active.rx, let session, link == .ready else {
+            pendingMove = (0, 0)
+            mouseTimer?.invalidate()
+            mouseTimer = nil
+            return
+        }
+        // Movement is the one thing sent without response: if the radio is busy, keep
+        // collecting and send the sum with the next free slot.
+        guard active.peripheral.canSendWriteWithoutResponse else { return }
+        pendingMove.dx -= dx
+        pendingMove.dy -= dy
+        guard let frame = try? session.commandFrame(.mouseMove(dx: Int16(clamping: Int(dx)), dy: Int16(clamping: Int(dy)))) else { return }
+        for value in Fragments.split(frame, limit: active.writeLimit) {
+            active.peripheral.writeValue(value, for: rx, type: .withoutResponse)
+        }
+        lastSent = Date()
+    }
+
+    // MARK: Sending
+
+    private func send(_ command: Command) {
+        if demo != nil {
+            if command == .next || command == .previous {
+                WKInterfaceDevice.current().play(.click)
+            }
+            return
+        }
+        guard let session, session.isAuthenticated, link == .ready, let frame = try? session.commandFrame(command) else {
+            if command == .next || command == .previous {
+                WKInterfaceDevice.current().play(.failure)
+            }
+            return
+        }
+        if command != .bye {
+            pending[session.counter] = (command, Date())
+        }
+        write(frame)
+        if command != .ping, command != .bye, keepAwakeEnabled, appIsActive {
+            runtime.keepAlive()
+        }
+    }
+
+    /// Writes a frame with response, split into values the link can carry.
+    private func write(_ frame: Data) {
+        guard let active, let rx = active.rx else { return }
+        for value in Fragments.split(frame, limit: active.writeLimit) {
+            active.peripheral.writeValue(value, for: rx, type: .withResponse)
+        }
+        lastSent = Date()
+    }
+
+    // MARK: Connection management
+
+    /// Closes every connection; the paired list stays.
+    private func tearDown(reason: String) {
+        stopScan()
+        for link in links.values {
+            central?.cancelPeripheralConnection(link.peripheral)
+        }
+        if !links.isEmpty {
+            diagnostics.add("disconnect (\(reason))")
+        }
+        links.removeAll()
+        active = nil
+        session = nil
+        watchPairing = nil
+        pairingTarget = nil
+        pending.removeAll()
+        pendingMove = (0, 0)
+        mouseTimer?.invalidate()
+        mouseTimer = nil
+    }
+
+    private func restart(_ reason: String) {
+        diagnostics.add("restarting link: \(reason)")
+        consecutiveFailures += 1
+        tearDown(reason: reason)
+        scheduleReconnect()
+    }
+
+    private func scheduleReconnect() {
+        guard appIsActive, !reconnectScheduled else { return }
+        if pairing == nil {
+            setLink(computers.isEmpty ? .idle : .searching)
+        }
+        reconnectScheduled = true
+        // 0.5 s normally, up to 4 s while attempts keep failing.
+        let delay = min(4, 0.5 * pow(2, Double(min(consecutiveFailures, 3))))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.reconnectScheduled = false
+            self?.resume()
+        }
+    }
+
+    private func beginSession(on link: Link, computer: PairedComputer) {
+        guard let key = store.key(for: computer.id), let tx = link.tx else { return }
+        active = link
+        stopScan()
+        let sid = randomBytes(4)
+        session = WatchSession(sid: sid, watchID: store.watchID, pcID: computer.pcID, pairingKey: key)
+        setLink(.authenticating)
+        diagnostics.add("authenticating with \(computer.name), MTU payload \(link.writeLimit)")
+        if tx.isNotifying {
+            sendHello(on: link)
+        } else {
+            link.peripheral.setNotifyValue(true, for: tx)
+        }
+    }
+
+    private func sendHello(on link: Link) {
+        guard let session else { return }
+        write(session.helloFrame(maxPayload: UInt16(link.writeLimit)))
+    }
+
+    private func beginPairing(on link: Link) {
+        guard let info = link.info, let tx = link.tx else { return }
+        active = link
+        pairingTarget = link.peripheral.identifier
+        stopScan()
+        for other in links.values where other !== link {
+            central?.cancelPeripheralConnection(other.peripheral)
+        }
+        links = [link.peripheral.identifier: link]
+        watchPairing = WatchPairing(sid: randomBytes(4), watchID: store.watchID)
+        pairing = .exchanging(name: info.name)
+        pairingStarted = Date()
+        diagnostics.add("pairing with \(info.name)")
+        if tx.isNotifying {
+            sendPairHello(on: link)
+        } else {
+            link.peripheral.setNotifyValue(true, for: tx)
+        }
+    }
+
+    private func sendPairHello(on link: Link) {
+        guard let watchPairing else { return }
+        write(watchPairing.helloFrame(maxPayload: UInt16(link.writeLimit), name: WKInterfaceDevice.current().name))
+    }
+
+    /// Decides what to do with a PC once its info has been read.
+    private func handleInfo(_ info: PCInfo, on link: Link) {
+        if pairing != nil {
+            if info.pairingOpen {
+                let entry = OpenComputer(id: link.peripheral.identifier, name: info.name)
+                if !openComputers.contains(entry) {
+                    openComputers.append(entry)
+                    diagnostics.add("pairing open on \(info.name)")
+                }
+                // With exactly one PC ready to pair, there is nothing to choose.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                    guard let self, self.pairing == .searching, self.openComputers.count == 1,
+                          let only = self.openComputers.first, let link = self.links[only.id] else { return }
+                    self.beginPairing(on: link)
+                }
+            } else {
+                ignore(link)
+            }
+            return
+        }
+        guard active == nil, let index = computers.firstIndex(where: { $0.pcID == info.pcID }) else {
+            ignore(link)
+            return
+        }
+        // Prefer the selected PC; any other paired PC that answers first is accepted too.
+        var computer = computers[index]
+        if computer.name != info.name {
+            computer.name = info.name
+        }
+        computer.lastUsed = Date()
+        computers[index] = computer
+        store.save(computers)
+        current = computer
+        beginSession(on: link, computer: computer)
+    }
+
+    private func ignore(_ link: Link) {
+        ignored.insert(link.peripheral.identifier)
+        links[link.peripheral.identifier] = nil
+        central?.cancelPeripheralConnection(link.peripheral)
+    }
+
+    // MARK: Frames from the PC
+
+    private func handle(_ frame: PCFrame, from link: Link) {
+        let sid = session?.sid ?? watchPairing?.sid
+        guard frame.sid == sid else { return } // for another watch on the same PC
+        lastReceived = Date()
+        switch frame {
+        case let .challenge(_, nonce, mac):
+            guard let session else { return }
+            do {
+                write(try session.handleChallenge(nonce: nonce, mac: mac))
+            } catch {
+                // The PC does not hold our key: a different PC with the same id, or a fake.
+                diagnostics.add("challenge refused: \(error)")
+                restart("challenge refused")
+            }
+        case let .ready(raw):
+            guard let session, session.verifyReady(raw) else {
+                restart("bad ready")
+                return
+            }
+            consecutiveFailures = 0
+            setLink(.ready)
+            diagnostics.add("ready")
+            WKInterfaceDevice.current().play(.success)
+            if keepAwakeEnabled, appIsActive {
+                runtime.keepAlive()
+            }
+        case .unknown:
+            diagnostics.add("PC does not know this watch")
+            tearDown(reason: "unknown to PC")
+            setLink(.unknownToComputer)
+        case let .result(raw):
+            guard let opened = session?.openResult(raw) else { return }
+            let counter = opened.counter
+            let status = opened.status
+            let entry = pending.removeValue(forKey: counter)
+            if status == .ok {
+                if entry?.command == .next || entry?.command == .previous {
+                    WKInterfaceDevice.current().play(.click)
+                }
+            } else {
+                diagnostics.add("PC reports \(status) for #\(counter)")
+                warning = ComputerWarning(status: status, time: Date())
+                WKInterfaceDevice.current().play(.failure)
+            }
+        case let .pairCommit(_, commit):
+            guard let watchPairing else { return }
+            write(watchPairing.handleCommit(commit))
+        case let .pairReveal(_, publicKey, nonce):
+            guard let watchPairing, let name = link.info?.name else { return }
+            do {
+                let code = try watchPairing.handleReveal(publicKey: publicKey, nonce: nonce)
+                pairing = .showingCode(name: name, code: code, attemptsLeft: nil)
+                WKInterfaceDevice.current().play(.notification)
+            } catch {
+                diagnostics.add("pairing refused: \(error)")
+                failPairing(.protocolError)
+            }
+        case let .pairRetry(_, attemptsLeft):
+            if case let .showingCode(name, code, _) = pairing {
+                pairing = .showingCode(name: name, code: code, attemptsLeft: attemptsLeft)
+                WKInterfaceDevice.current().play(.retry)
+            }
+        case let .pairConfirm(_, pcID, name, mac):
+            guard let watchPairing, pcID == link.info?.pcID else {
+                failPairing(.protocolError)
+                return
+            }
+            do {
+                let (done, key) = try watchPairing.handleConfirm(pcID: pcID, mac: mac)
+                write(done)
+                completePairing(pcID: pcID, name: name, key: key, link: link)
+            } catch {
+                diagnostics.add("confirmation refused: \(error)")
+                failPairing(.protocolError)
+            }
+        case let .pairFail(_, reason):
+            let failure: PairingFailure
+            switch reason {
+            case .wrongCode: failure = .wrongCode
+            case .timeout: failure = .timeout
+            case .cancelled: failure = .cancelledOnComputer
+            case .notOpen: failure = .notOpen
+            case .busy: failure = .busy
+            case .protocolError: failure = .protocolError
+            }
+            failPairing(failure)
+        }
+    }
+
+    private func completePairing(pcID: Data, name: String, key: Data, link: Link) {
+        let id = pcID.hexString
+        guard store.storeKey(key, for: id) else {
+            diagnostics.add("keychain refused the key")
+            failPairing(.protocolError)
+            return
+        }
+        let computer = PairedComputer(id: id, name: name, lastUsed: Date())
+        computers.removeAll { $0.id == id }
+        computers.insert(computer, at: 0)
+        store.save(computers)
+        current = computer
+        pairing = .paired(name: name)
+        watchPairing = nil
+        diagnostics.add("paired with \(name)")
+        WKInterfaceDevice.current().play(.success)
+        // Straight into a session on the same connection, after a moment to read "Paired".
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, case .paired = self.pairing else { return }
+            self.pairing = nil
+            self.openComputers = []
+            if self.links[link.peripheral.identifier] != nil, link.peripheral.state == .connected {
+                self.beginSession(on: link, computer: computer)
+            } else {
+                self.tearDown(reason: "after pairing")
+                self.resume()
+            }
+        }
+    }
+
+    private func failPairing(_ failure: PairingFailure) {
+        diagnostics.add("pairing failed: \(failure)")
+        tearDown(reason: "pairing failed")
+        pairing = .failed(failure)
+        WKInterfaceDevice.current().play(.failure)
+    }
+
+    // MARK: Watchdog
+
+    private func tick() {
+        guard isPoweredOn, appIsActive else { return }
+        let now = Date()
+
+        if let pairing {
+            switch pairing {
+            case .searching, .exchanging, .showingCode:
+                if now.timeIntervalSince(pairingStarted) > Timing.pairingTimeout {
+                    failPairing(.timeout)
+                }
+            case .paired, .failed:
+                break
+            }
+            return
+        }
+
+        switch link {
+        case .connecting, .authenticating:
+            if now.timeIntervalSince(phaseSince) > Timing.setupTimeout {
+                restart("setup took too long")
+            }
+        case .ready:
+            if now.timeIntervalSince(lastReceived) > Timing.deadLinkTimeout {
+                restart("no answer from PC")
+                return
+            }
+            if now.timeIntervalSince(lastSent) > Timing.keepAliveInterval {
+                send(.ping)
+            }
+            // A next/previous without a result: tell the presenter by touch.
+            for (counter, entry) in pending where now.timeIntervalSince(entry.sent) > Timing.resultTimeout {
+                pending[counter] = nil
+                if entry.command == .next || entry.command == .previous {
+                    WKInterfaceDevice.current().play(.retry)
+                    diagnostics.add("no result for #\(counter)")
+                }
+            }
+        case .searching:
+            resume()
+        case .idle, .unknownToComputer:
+            break
+        }
+        if let warning, now.timeIntervalSince(warning.time) > 8 {
+            self.warning = nil
+        }
+    }
+
+    // MARK: Demo (simulator screenshots; the simulator has no Bluetooth)
+
+    private func startDemo(_ scenario: String) {
+        bluetooth = .ready
+        let desktop = PairedComputer(id: "f1f2f3f4f5f6f7f8", name: "DESKTOP-DION", lastUsed: Date())
+        let ubuntu = PairedComputer(id: "a1a2a3a4a5a6a7a8", name: "ubuntu-arbeit", lastUsed: Date().addingTimeInterval(-86_400))
+        computers = [desktop, ubuntu]
+        current = desktop
+        link = .ready
+        switch scenario {
+        case "mouse":
+            mode = .mouse
+        case "pairing":
+            pairing = .showingCode(name: "DESKTOP-DION", code: 482_913, attemptsLeft: nil)
+        case "computers":
+            break
+        case "empty":
+            computers = []
+            current = nil
+            link = .idle
+        case "searching":
+            link = .searching
+        case "warning":
+            warning = ComputerWarning(status: .blocked, time: Date().addingTimeInterval(3600))
+        default:
+            break
+        }
+        diagnostics.add("demo mode: \(scenario)")
+    }
+}
+
+// MARK: - CBCentralManagerDelegate
+
+extension RemoteCentral: CBCentralManagerDelegate {
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn:
+            bluetooth = .ready
+            resume()
+        case .poweredOff:
+            bluetooth = .poweredOff
+            tearDown(reason: "Bluetooth off")
+            setLink(.idle)
+        case .unauthorized:
+            bluetooth = .unauthorized
+        case .unsupported:
+            bluetooth = .unsupported
+        default:
+            bluetooth = .unknown
+        }
+        diagnostics.add("Bluetooth: \(bluetooth)")
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        let id = peripheral.identifier
+        guard links[id] == nil, !ignored.contains(id) else { return }
+        guard pairing == .searching || (pairing == nil && active == nil) else { return }
+        let link = Link(peripheral: peripheral)
+        links[id] = link
+        peripheral.delegate = self
+        if pairing == nil {
+            setLink(.connecting)
+        }
+        central.connect(peripheral, options: nil)
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard links[peripheral.identifier] != nil else {
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
+        peripheral.discoverServices([GATT.service])
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        diagnostics.add("connect failed: \(error?.localizedDescription ?? "?")")
+        links[peripheral.identifier] = nil
+        if active == nil {
+            scheduleReconnect()
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        let id = peripheral.identifier
+        let wasActive = active?.peripheral.identifier == id
+        guard links.removeValue(forKey: id) != nil else { return }
+        guard wasActive else { return }
+        diagnostics.add("disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
+        active = nil
+        session = nil
+        pending.removeAll()
+        if let pairing {
+            switch pairing {
+            case .exchanging, .showingCode:
+                failPairing(.connectionLost)
+            default:
+                break
+            }
+            return
+        }
+        consecutiveFailures += 1
+        scheduleReconnect()
+    }
+}
+
+// MARK: - CBPeripheralDelegate
+
+extension RemoteCentral: CBPeripheralDelegate {
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard let service = peripheral.services?.first(where: { $0.uuid == GATT.service }) else {
+            if let link = links[peripheral.identifier] {
+                ignore(link)
+            }
+            return
+        }
+        peripheral.discoverCharacteristics([GATT.info, GATT.rx, GATT.tx], for: service)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard let link = links[peripheral.identifier] else { return }
+        for characteristic in service.characteristics ?? [] {
+            switch characteristic.uuid {
+            case GATT.info: link.infoCharacteristic = characteristic
+            case GATT.rx: link.rx = characteristic
+            case GATT.tx: link.tx = characteristic
+            default: break
+            }
+        }
+        guard let info = link.infoCharacteristic, link.rx != nil, link.tx != nil else {
+            diagnostics.add("PC is missing a characteristic")
+            ignore(link)
+            return
+        }
+        peripheral.readValue(for: info)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard let link = links[peripheral.identifier], let value = characteristic.value, error == nil else { return }
+        switch characteristic.uuid {
+        case GATT.info:
+            guard let info = try? PCInfo.decode(value) else {
+                diagnostics.add("unreadable PC info")
+                ignore(link)
+                return
+            }
+            link.info = info
+            handleInfo(info, on: link)
+        case GATT.tx:
+            guard link === active, let message = link.reassembler.push(value) else { return }
+            do {
+                handle(try PCFrame.decode(message), from: link)
+            } catch {
+                diagnostics.add("bad frame: \(error)")
+            }
+        default:
+            break
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard let link = links[peripheral.identifier], link === active, characteristic.uuid == GATT.tx else { return }
+        if let error {
+            diagnostics.add("subscribe failed: \(error.localizedDescription)")
+            if pairing != nil {
+                failPairing(.connectionLost)
+            } else {
+                restart("subscribe failed")
+            }
+            return
+        }
+        guard characteristic.isNotifying else { return }
+        if watchPairing != nil {
+            sendPairHello(on: link)
+        } else if session != nil {
+            sendHello(on: link)
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        if let error {
+            diagnostics.add("write failed: \(error.localizedDescription)")
+        }
+    }
+
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        flushMove()
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        if active?.peripheral.identifier == peripheral.identifier {
+            restart("services changed")
+        }
+    }
+}

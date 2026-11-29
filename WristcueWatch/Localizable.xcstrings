@@ -1,39 +1,669 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "Protocol %lld" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Protokoll %lld"
+  "sourceLanguage": "en",
+  "strings": {
+    "A short tap on your wrist confirms that the computer changed the slide. A longer buzz means it did not answer.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein kurzes Tippen am Handgelenk bestätigt, dass der PC weitergeschaltet hat. Ein längeres Brummen heißt: Er hat nicht geantwortet."
           }
         }
       }
     },
-    "Slidecue" : {
-      "shouldTranslate" : false
-    },
-    "The remote arrives in the next build." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Fernbedienung kommt mit dem nächsten Build."
+    "Allow Bluetooth for Slidecue under Settings › Privacy & Security › Bluetooth.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlaube Bluetooth für Slidecue unter Einstellungen › Datenschutz & Sicherheit › Bluetooth."
           }
         }
       }
     },
-    "Version %@" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Version %@"
+    "Back": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zurück"
+          }
+        }
+      }
+    },
+    "Back to slides": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zurück zu den Folien"
+          }
+        }
+      }
+    },
+    "Before the talk": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vor dem Vortrag"
+          }
+        }
+      }
+    },
+    "Bluetooth is off": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth ist aus"
+          }
+        }
+      }
+    },
+    "Bluetooth not allowed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth nicht erlaubt"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        }
+      }
+    },
+    "Choose your computer": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle deinen PC"
+          }
+        }
+      }
+    },
+    "Computers": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PCs"
+          }
+        }
+      }
+    },
+    "Connected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbunden"
+          }
+        }
+      }
+    },
+    "Connected, computers and settings": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbunden, PCs und Einstellungen"
+          }
+        }
+      }
+    },
+    "Connecting …": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde …"
+          }
+        }
+      }
+    },
+    "Crown: next/back": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krone: vor/zurück"
+          }
+        }
+      }
+    },
+    "Diagnostics": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnose"
+          }
+        }
+      }
+    },
+    "Don't press the crown and don't cover the screen with your hand: both send the app away at once.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Krone nicht drücken und das Display nicht mit der Hand abdecken: Beides schickt die App sofort weg."
+          }
+        }
+      }
+    },
+    "Double Tap only works with the wrist raised. Tapping the dimmed screen changes the slide too.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double Tap funktioniert nur mit gehobenem Handgelenk. Ein Tippen auf die gedimmte Anzeige schaltet ebenfalls weiter."
+          }
+        }
+      }
+    },
+    "Drag moves · tap clicks": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ziehen bewegt · Tippen klickt"
+          }
+        }
+      }
+    },
+    "During the talk": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Während des Vortrags"
+          }
+        }
+      }
+    },
+    "Exchanging keys …": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schlüssel werden ausgetauscht …"
+          }
+        }
+      }
+    },
+    "Forget": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entkoppeln"
+          }
+        }
+      }
+    },
+    "Keep awake": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wach halten"
+          }
+        }
+      }
+    },
+    "Last used %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zuletzt %@"
+          }
+        }
+      }
+    },
+    "Looking for a computer …": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche PC …"
+          }
+        }
+      }
+    },
+    "Looking for the computer …": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche den PC …"
+          }
+        }
+      }
+    },
+    "Looking …": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche …"
+          }
+        }
+      }
+    },
+    "Mouse pad": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mauspad"
+          }
+        }
+      }
+    },
+    "Next": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiter"
+          }
+        }
+      }
+    },
+    "Next slide": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nächste Folie"
+          }
+        }
+      }
+    },
+    "No computer paired yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch kein PC gekoppelt"
+          }
+        }
+      }
+    },
+    "Not connected, computers and settings": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht verbunden, PCs und Einstellungen"
+          }
+        }
+      }
+    },
+    "Not supported": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht unterstützt"
+          }
+        }
+      }
+    },
+    "On the computer: Slidecue › Pair watch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Am PC: Slidecue › Watch koppeln."
+          }
+        }
+      }
+    },
+    "Pair again": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neu koppeln"
+          }
+        }
+      }
+    },
+    "Pair again to use it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neu koppeln, um ihn zu benutzen."
+          }
+        }
+      }
+    },
+    "Pair computer": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PC koppeln"
+          }
+        }
+      }
+    },
+    "Pair with": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koppeln mit"
+          }
+        }
+      }
+    },
+    "Paired with": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gekoppelt mit"
+          }
+        }
+      }
+    },
+    "Pairing failed: the answer from the computer did not check out.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopplung fehlgeschlagen: Die Antwort des PCs war nicht stimmig."
+          }
+        }
+      }
+    },
+    "Pairing took too long.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Kopplung hat zu lange gedauert."
+          }
+        }
+      }
+    },
+    "Pairing was cancelled on the computer.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Kopplung wurde am PC abgebrochen."
+          }
+        }
+      }
+    },
+    "Permission missing on the computer – allow input in Slidecue": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Freigabe am PC fehlt – Eingaben in Slidecue erlauben"
+          }
+        }
+      }
+    },
+    "Previous slide": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorige Folie"
+          }
+        }
+      }
+    },
+    "Right click": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rechtsklick"
+          }
+        }
+      }
+    },
+    "Session of up to one hour": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sitzung bis zu einer Stunde"
+          }
+        }
+      }
+    },
+    "Settings": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen"
+          }
+        }
+      }
+    },
+    "Settings › General › Return to Clock › Slidecue › Custom › After 1 hour. Otherwise the watch goes back to the clock face after two minutes and the link ends.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen › Allgemein › Zur Uhr zurückkehren › Slidecue › Eigene › Nach 1 Stunde. Sonst kehrt die Uhr nach zwei Minuten zum Zifferblatt zurück und die Verbindung endet."
+          }
+        }
+      }
+    },
+    "Slidecue": {
+      "shouldTranslate": false
+    },
+    "Swipe left to forget a computer.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach links wischen, um einen PC zu entkoppeln."
+          }
+        }
+      }
+    },
+    "Target window runs as administrator – keys are blocked": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zielfenster läuft als Administrator – Tasten werden blockiert"
+          }
+        }
+      }
+    },
+    "The code was typed wrong three times. Start again on both devices.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Code wurde dreimal falsch eingegeben. Auf beiden Geräten neu beginnen."
+          }
+        }
+      }
+    },
+    "The computer cannot send key presses in this session": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der PC kann in dieser Sitzung keine Tastendrücke senden"
+          }
+        }
+      }
+    },
+    "The computer could not carry out the command": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der PC konnte den Befehl nicht ausführen"
+          }
+        }
+      }
+    },
+    "The computer is not ready to pair. Choose Pair watch there first.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der PC ist nicht zum Koppeln bereit. Dort zuerst „Watch koppeln“ wählen."
+          }
+        }
+      }
+    },
+    "The computer is pairing with another watch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der PC koppelt gerade eine andere Watch."
+          }
+        }
+      }
+    },
+    "The computer no longer knows this watch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der PC kennt diese Uhr nicht mehr."
+          }
+        }
+      }
+    },
+    "The computer program is too old for this command": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das PC-Programm ist für diesen Befehl zu alt"
+          }
+        }
+      }
+    },
+    "The connection was lost.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Verbindung ist abgerissen."
+          }
+        }
+      }
+    },
+    "This watch cannot connect to Bluetooth accessories.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Uhr kann sich nicht mit Bluetooth-Geräten verbinden."
+          }
+        }
+      }
+    },
+    "Tips": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tipps"
+          }
+        }
+      }
+    },
+    "Tips for talks": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tipp für Vorträge"
+          }
+        }
+      }
+    },
+    "Touchpad": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touchpad"
+          }
+        }
+      }
+    },
+    "Try again": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut versuchen"
+          }
+        }
+      }
+    },
+    "Turn on Bluetooth in the Settings app on your watch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalte Bluetooth in der Einstellungen-App deiner Uhr ein."
+          }
+        }
+      }
+    },
+    "Type this code on the computer": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diesen Code am PC eingeben"
+          }
+        }
+      }
+    },
+    "Waiting for the computer …": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet auf den PC …"
+          }
+        }
+      }
+    },
+    "Wrong code on the computer – %lld attempts left": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falscher Code am PC – noch %lld Versuche"
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

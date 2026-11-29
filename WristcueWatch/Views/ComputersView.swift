@@ -1,0 +1,133 @@
+import SwiftUI
+
+/// Paired computers (switch, forget, pair another) and the settings.
+struct ComputersView: View {
+    @EnvironmentObject private var remote: RemoteCentral
+    @Binding var path: [Route]
+    @AppStorage("crown.enabled") private var crownEnabled = true
+    @AppStorage("runtime.enabled") private var keepAwake = true
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(remote.computers) { computer in
+                    Button {
+                        remote.select(computer)
+                        path.removeAll()
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: computer.name)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                status(for: computer)
+                            }
+                            Spacer(minLength: 0)
+                            if computer.id == remote.current?.id {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            remote.forget(computer)
+                        } label: {
+                            Label("Forget", systemImage: "trash")
+                        }
+                    }
+                }
+                Button {
+                    path.removeAll()
+                    remote.startPairing()
+                } label: {
+                    Label("Pair computer", systemImage: "plus")
+                        .foregroundStyle(.tint)
+                }
+            } header: {
+                Text("Computers")
+            } footer: {
+                Text("Swipe left to forget a computer.")
+            }
+
+            Section("Settings") {
+                Toggle("Crown: next/back", isOn: $crownEnabled)
+                Toggle(isOn: $keepAwake) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep awake")
+                        Text("Session of up to one hour")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                NavigationLink(value: Route.tips) {
+                    Text("Tips for talks")
+                }
+                NavigationLink(value: Route.diagnostics) {
+                    Text("Diagnostics")
+                }
+            }
+        }
+        .navigationTitle("Computers")
+    }
+
+    @ViewBuilder
+    private func status(for computer: PairedComputer) -> some View {
+        if computer.id == remote.current?.id {
+            switch remote.link {
+            case .ready:
+                Text("Connected").font(.footnote).foregroundStyle(.green)
+            case .connecting, .authenticating:
+                Text("Connecting …").font(.footnote).foregroundStyle(.secondary)
+            case .searching, .idle:
+                Text("Looking …").font(.footnote).foregroundStyle(.secondary)
+            case .unknownToComputer:
+                Text("Pair again").font(.footnote).foregroundStyle(.orange)
+            }
+        } else {
+            Text("Last used \(computer.lastUsed.formatted(.relative(presentation: .named)))")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct TipsView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Before the talk")
+                    .font(.headline)
+                Text("Settings › General › Return to Clock › Slidecue › Custom › After 1 hour. Otherwise the watch goes back to the clock face after two minutes and the link ends.")
+                    .font(.footnote)
+                Text("During the talk")
+                    .font(.headline)
+                Text("Don't press the crown and don't cover the screen with your hand: both send the app away at once.")
+                    .font(.footnote)
+                Text("Double Tap only works with the wrist raised. Tapping the dimmed screen changes the slide too.")
+                    .font(.footnote)
+                Text("A short tap on your wrist confirms that the computer changed the slide. A longer buzz means it did not answer.")
+                    .font(.footnote)
+            }
+            .padding(.horizontal, 4)
+        }
+        .navigationTitle("Tips")
+    }
+}
+
+struct DiagnosticsView: View {
+    @ObservedObject var log: DiagnosticsLog
+
+    var body: some View {
+        List(log.entries.reversed()) { entry in
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.time, format: .dateTime.hour().minute().second())
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(verbatim: entry.text)
+                    .font(.footnote)
+            }
+        }
+        .navigationTitle("Diagnostics")
+    }
+}

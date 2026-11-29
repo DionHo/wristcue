@@ -1,0 +1,253 @@
+import SwiftUI
+import WristcueKit
+
+enum Route: Hashable {
+    case computers
+    case diagnostics
+    case tips
+}
+
+/// Decides which top-level screen is shown: a Bluetooth problem, the welcome screen, the
+/// pairing flow, or the remote (slides or mouse pad).
+struct RootView: View {
+    @EnvironmentObject private var remote: RemoteCentral
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var path: [Route] =
+        UserDefaults.standard.string(forKey: "SlidecueDemo") == "computers" ? [.computers] : []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            content
+                .navigationDestination(for: Route.self) { route in
+                    switch route {
+                    case .computers:
+                        ComputersView(path: $path)
+                    case .diagnostics:
+                        DiagnosticsView(log: remote.diagnostics)
+                    case .tips:
+                        TipsView()
+                    }
+                }
+        }
+        // `initial` covers a launch that never reaches the screen.
+        .onChange(of: scenePhase, initial: true) { _, newPhase in
+            switch newPhase {
+            case .active:
+                remote.setAppActive(true)
+            case .background:
+                remote.setAppActive(false)
+            default:
+                // Inactive is the wrist-down, dimmed state: the app is still frontmost and
+                // keeps the link. It also passes through here on the way to or from the
+                // background, which must not change anything.
+                break
+            }
+        }
+        .onChange(of: remote.pairing == nil) { _, _ in
+            path.removeAll()
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch remote.bluetooth {
+        case .poweredOff:
+            NoticeView(symbol: "bolt.slash.fill", title: "Bluetooth is off", message: "Turn on Bluetooth in the Settings app on your watch.")
+        case .unauthorized:
+            NoticeView(symbol: "hand.raised.fill", title: "Bluetooth not allowed", message: "Allow Bluetooth for Slidecue under Settings › Privacy & Security › Bluetooth.")
+        case .unsupported:
+            NoticeView(symbol: "exclamationmark.triangle.fill", title: "Not supported", message: "This watch cannot connect to Bluetooth accessories.")
+        case .unknown, .ready:
+            if remote.pairing != nil {
+                PairingView()
+            } else if remote.computers.isEmpty {
+                WelcomeView()
+            } else if remote.link == .unknownToComputer {
+                UnknownToComputerView()
+            } else if remote.mode == .mouse {
+                MousePadView()
+            } else {
+                RemoteView()
+            }
+        }
+    }
+}
+
+struct NoticeView: View {
+    let symbol: String
+    let title: LocalizedStringKey
+    let message: LocalizedStringKey
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.largeTitle)
+                    .foregroundStyle(.tint)
+                Text(title)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding()
+        }
+    }
+}
+
+/// First start: nothing paired yet.
+struct WelcomeView: View {
+    @EnvironmentObject private var remote: RemoteCentral
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                Image(systemName: "chevron.right.2")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(.tint)
+                Text("No computer paired yet")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Button {
+                    remote.startPairing()
+                } label: {
+                    Label("Pair computer", systemImage: "plus")
+                }
+                .tint(.accentColor)
+                Text("On the computer: Slidecue › Pair watch.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 4)
+        }
+    }
+}
+
+/// The PC answered that it has no key for this watch (unpaired on the PC).
+struct UnknownToComputerView: View {
+    @EnvironmentObject private var remote: RemoteCentral
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                Image(systemName: "link.badge.plus")
+                    .font(.largeTitle)
+                    .foregroundStyle(.orange)
+                Text("The computer no longer knows this watch.")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                if let name = remote.current?.name {
+                    Text(verbatim: name)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Pair again to use it.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Pair again") {
+                    if let current = remote.current {
+                        remote.forget(current)
+                    }
+                    remote.startPairing()
+                }
+                .tint(.accentColor)
+                Button("Try again") {
+                    remote.retryLink()
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 4)
+        }
+    }
+}
+
+/// The computer's name with a coloured dot for the link; opens the computer list.
+struct StatusLink: View {
+    @EnvironmentObject private var remote: RemoteCentral
+
+    var body: some View {
+        NavigationLink(value: Route.computers) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 7, height: 7)
+                Text(verbatim: remote.current?.name ?? "Slidecue")
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var color: Color {
+        switch remote.link {
+        case .ready: return .green
+        case .unknownToComputer: return .red
+        case .idle, .searching, .connecting, .authenticating: return .yellow
+        }
+    }
+
+    private var accessibilityText: Text {
+        switch remote.link {
+        case .ready: return Text("Connected, computers and settings")
+        default: return Text("Not connected, computers and settings")
+        }
+    }
+}
+
+/// A short hint when the PC reports a problem with the last command.
+struct WarningBanner: View {
+    @EnvironmentObject private var remote: RemoteCentral
+
+    var body: some View {
+        if let warning = remote.warning {
+            Text(message(for: warning.status))
+                .font(.footnote.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .background(.orange.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(.black)
+                .transition(.opacity)
+        }
+    }
+
+    private func message(for status: CommandStatus) -> LocalizedStringKey {
+        switch status {
+        case .blocked: return "Target window runs as administrator – keys are blocked"
+        case .permissionMissing: return "Permission missing on the computer – allow input in Slidecue"
+        case .inputUnavailable: return "The computer cannot send key presses in this session"
+        case .unsupported: return "The computer program is too old for this command"
+        case .failed: return "The computer could not carry out the command"
+        case .ok: return ""
+        }
+    }
+}
+
+/// Connection state shown in place of a dead button, so a press is never silently lost.
+struct LinkStateLabel: View {
+    @EnvironmentObject private var remote: RemoteCentral
+
+    var body: some View {
+        switch remote.link {
+        case .ready:
+            EmptyView()
+        case .searching, .idle:
+            Label("Looking for the computer …", systemImage: "antenna.radiowaves.left.and.right")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .connecting, .authenticating:
+            Label("Connecting …", systemImage: "link")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .unknownToComputer:
+            EmptyView()
+        }
+    }
+}
