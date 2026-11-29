@@ -1,0 +1,305 @@
+name: Build
+
+# Compiles and tests the Apple side without any signing. Runs on every push so a broken
+# build is noticed before shipping to TestFlight. The PC companion has its own workflow
+# (desktop.yml).
+on:
+  push:
+    paths-ignore: ['desktop/**', '.github/workflows/desktop.yml']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Branches of this repository are built by their push; the pull_request event is only
+  # needed for pull requests from forks. The condition avoids building everything twice.
+  core-tests:
+    name: WristcueKit tests (Linux)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    container: swift:6.4-noble
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run protocol tests (incl. shared fixtures)
+        run: swift test --package-path WristcueKit
+
+  apple-build:
+    name: Watch + host app (Xcode)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      # GitHub's Xcode 27 image (label xcode-27, macOS 27, arm64): App Store Connect requires
+      # the iOS 27 SDK for uploads from April 2027, and the macOS 26 image only carries
+      # Xcode 26.x. The newest stable Xcode on the image is selected on purpose (betas and
+      # release candidates skipped) and logged.
+      - name: Select the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -E '/Xcode_[0-9]+(\.[0-9]+)*\.app$' | sort -V | tail -1)
+          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -iE "watch|iphone" || true
+
+      - name: Run protocol tests (macOS, CryptoKit)
+        run: swift test --package-path WristcueKit
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build for simulators (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Wristcue.xcodeproj \
+            -scheme Wristcue \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee "$RUNNER_TEMP/build.log" | grep -E "error|warning:|failed|FAILED|SUCCEEDED" || true
+          grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/build.log"
+
+      - name: Archive for devices (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Wristcue.xcodeproj \
+            -scheme Wristcue \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Wristcue.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee "$RUNNER_TEMP/archive.log" | grep -E "error|warning:|failed|FAILED|SUCCEEDED" || true
+          grep -q "ARCHIVE SUCCEEDED" "$RUNNER_TEMP/archive.log"
+
+      - name: Check that the watch app is embedded
+        run: |
+          APP="$RUNNER_TEMP/Wristcue.xcarchive/Products/Applications/Slidecue.app"
+          WATCH="$APP/Watch/SlidecueWatch.app"
+          find "$RUNNER_TEMP/Wristcue.xcarchive/Products" -maxdepth 4 -name "*.app" -print
+          test -d "$WATCH"
+          test -d "$WATCH/de.lproj"
+          test -f "$WATCH/PrivacyInfo.xcprivacy"
+          test -d "$WATCH/PlugIns/SlidecueWidgets.appex"
+          /usr/libexec/PlistBuddy -c "Print" "$WATCH/PlugIns/SlidecueWidgets.appex/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print" "$WATCH/Info.plist"
+          # The SDK each bundle was built with; App Store Connect wants 27 or later.
+          for plist in "$APP/Info.plist" "$WATCH/Info.plist" "$WATCH/PlugIns/SlidecueWidgets.appex/Info.plist"; do
+            sdk=$(/usr/libexec/PlistBuddy -c "Print :DTSDKName" "$plist")
+            xcode=$(/usr/libexec/PlistBuddy -c "Print :DTXcode" "$plist")
+            echo "$(basename "$(dirname "$plist")"): $sdk (Xcode $xcode)"
+            major=$(echo "$sdk" | sed -E 's/^[a-z]+([0-9]+).*/\1/')
+            if [ "${major:-0}" -lt 27 ]; then
+              echo "::warning::$(basename "$(dirname "$plist")") was built with $sdk; uploads need the 27 SDK from April 2027."
+            fi
+          done
+
+      # For installing without the Apple Developer Program: tools such as WatchBridge or
+      # Sideloadly re-sign this package with a personal Apple ID (valid for 7 days).
+      # It gets its own bundle ID so such an install never collides with TestFlight's.
+      - name: Package an unsigned IPA
+        run: |
+          SRC="$RUNNER_TEMP/Wristcue.xcarchive/Products/Applications/Slidecue.app"
+          WORK="$RUNNER_TEMP/sideload"
+          mkdir -p "$WORK/Payload"
+          cp -R "$SRC" "$WORK/Payload/"
+          APP="$WORK/Payload/Slidecue.app"
+          ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist").sideload"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ID" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ID.watchkitapp" "$APP/Watch/SlidecueWatch.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :WKCompanionAppBundleIdentifier $ID" "$APP/Watch/SlidecueWatch.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ID.watchkitapp.widgets" \
+            "$APP/Watch/SlidecueWatch.app/PlugIns/SlidecueWidgets.appex/Info.plist"
+          (cd "$WORK" && zip -qry "$RUNNER_TEMP/Slidecue-unsigned.ipa" Payload)
+          ls -la "$RUNNER_TEMP/Slidecue-unsigned.ipa"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Slidecue-unsigned-ipa
+          path: ${{ runner.temp }}/Slidecue-unsigned.ipa
+          if-no-files-found: error
+
+      # The simulator has no Bluetooth, so the app runs against its built-in demo PC.
+      # This is the only place the UI gets rendered without a real watch.
+      - name: Screenshots from the watch simulator
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-watchsimulator/SlidecueWatch.app"
+          BUNDLE=io.github.dionho.wristcue.watchkitapp
+          OUT="$RUNNER_TEMP/screenshots"
+          mkdir -p "$OUT"
+          xcrun simctl list devices available | grep -i "Apple Watch" || true
+
+          # A watch of the newest watchOS runtime, in the first case size given that it has.
+          # Images can carry several runtimes and list every device once per runtime; a
+          # device of an older one may shut down right after booting.
+          pick() {
+            python3 - "$@" <<'PY'
+          import json, re, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          runtimes = []
+          for runtime, devices in data["devices"].items():
+              m = re.search(r"SimRuntime\.watchOS-(\d+)-(\d+)", runtime)
+              if m:
+                  runtimes.append(((int(m.group(1)), int(m.group(2))), devices))
+          runtimes.sort(key=lambda r: r[0], reverse=True)
+          for version, devices in runtimes:
+              for size in sys.argv[1:]:
+                  for d in devices:
+                      if d["name"].startswith("Apple Watch") and d["name"].endswith("(%s)" % size):
+                          print(d["udid"])
+                          print("Picked %s, watchOS %d.%d" % (d["name"], *version), file=sys.stderr)
+                          sys.exit(0)
+          PY
+          }
+          boot() {
+            for attempt in 1 2 3; do
+              xcrun simctl boot "$1" 2>/dev/null || true
+              xcrun simctl bootstatus "$1" -b || true
+              if xcrun simctl list devices | grep "$1" | grep -q "(Booted)"; then return 0; fi
+              echo "Simulator $1 is not booted (attempt $attempt)."
+              sleep 10
+            done
+            return 1
+          }
+          shoot() {
+            local udid="$1" name="$2"
+            shift 2
+            xcrun simctl terminate "$udid" "$BUNDLE" 2>/dev/null || true
+            xcrun simctl launch "$udid" "$BUNDLE" "$@"
+            sleep 6
+            xcrun simctl io "$udid" screenshot "$OUT/$name.png"
+          }
+
+          SMALL=$(pick 40mm 41mm 42mm)
+          LARGE=$(pick 46mm 45mm 44mm)
+          for entry in "small:$SMALL" "large:$LARGE"; do
+            label="${entry%%:*}"
+            udid="${entry#*:}"
+            [ -n "$udid" ] || continue
+            boot "$udid" || continue
+            xcrun simctl install "$udid" "$APP"
+            shoot "$udid" "$label-1-remote" -SlidecueDemo remote
+            shoot "$udid" "$label-2-mouse" -SlidecueDemo mouse
+            shoot "$udid" "$label-3-pairing-de" -SlidecueDemo pairing -AppleLanguages "(de)"
+            shoot "$udid" "$label-4-computers" -SlidecueDemo computers
+            shoot "$udid" "$label-5-empty-de" -SlidecueDemo empty -AppleLanguages "(de)"
+            shoot "$udid" "$label-6-searching" -SlidecueDemo searching
+            shoot "$udid" "$label-7-warning-de" -SlidecueDemo warning -AppleLanguages "(de)"
+            xcrun simctl shutdown "$udid"
+          done
+          ls -la "$OUT"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+
+      - name: Keep build logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: |
+            ${{ runner.temp }}/build.log
+            ${{ runner.temp }}/archive.log
+          if-no-files-found: ignore
+
+  # Opt-in: a push whose commit message contains "[screenshots]" gets the fresh simulator
+  # screenshots committed back to the same branch, where the README picks them up.
+  publish-screenshots:
+    name: Commit screenshots
+    needs: apple-build
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[screenshots]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: screenshots
+          path: docs/screenshots
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/screenshots
+          if git diff --cached --quiet; then
+            echo "Screenshots unchanged."
+            exit 0
+          fi
+          git commit -m "Update simulator screenshots [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+  # Opt-in: a push whose commit message contains "[deprecations]" lists the APIs the app uses
+  # that the current SDKs deprecate. With the real deployment targets the compiler says
+  # nothing about APIs deprecated in later versions; this build raises the targets to the
+  # SDK versions so that it does. Nothing from this build is shipped.
+  deprecations:
+    name: Deprecation check (opt-in)
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deprecations]')
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select the newest Xcode
+        run: |
+          NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -E '/Xcode_[0-9]+(\.[0-9]+)*\.app$' | sort -V | tail -1)
+          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build with the deployment targets raised to the SDKs
+        run: |
+          WATCH_SDK=$(xcrun --sdk watchsimulator --show-sdk-version)
+          PHONE_SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          echo "Minimum versions for this build: watchOS $WATCH_SDK, iOS $PHONE_SDK"
+          xcodebuild build \
+            -project Wristcue.xcodeproj \
+            -scheme Wristcue \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            WATCHOS_DEPLOYMENT_TARGET="$WATCH_SDK" \
+            IPHONEOS_DEPLOYMENT_TARGET="$PHONE_SDK" \
+            > "$RUNNER_TEMP/deprecations.log" 2>&1 || true
+          if ! grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/deprecations.log"; then
+            grep -E "error:" "$RUNNER_TEMP/deprecations.log" | sort -u || true
+            tail -40 "$RUNNER_TEMP/deprecations.log"
+            exit 1
+          fi
+          grep -E "warning:" "$RUNNER_TEMP/deprecations.log" | sed "s|$GITHUB_WORKSPACE/||" | sort -u \
+            > "$RUNNER_TEMP/warnings.txt" || true
+          grep -i "deprecated" "$RUNNER_TEMP/warnings.txt" > "$RUNNER_TEMP/deprecated.txt" || true
+          cat "$RUNNER_TEMP/warnings.txt"
+          {
+            echo "### Deprecated at watchOS $WATCH_SDK / iOS $PHONE_SDK"
+            if [ -s "$RUNNER_TEMP/deprecated.txt" ]; then
+              sed 's/^/- /' "$RUNNER_TEMP/deprecated.txt"
+            else
+              echo "Nothing the app uses is deprecated."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

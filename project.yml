@@ -1,0 +1,143 @@
+# XcodeGen project definition. The .xcodeproj is generated from this file
+# (`xcodegen generate`) and is not committed.
+#
+# Layout: a minimal iOS host app with the real app, the watchOS app, embedded in it.
+# A watch-only archive would be simpler, but current Xcode versions refuse to export
+# those for App Store Connect / TestFlight, so the conventional host + watch layout is used.
+# The watch app runs fully on its own (WKRunsIndependentlyOfCompanionApp).
+#
+# The app is called "Slidecue" (App Store Connect record, home-screen name). Repo, target,
+# folder and bundle-ID names say "wristcue"; they are internal and stay.
+name: Wristcue
+
+options:
+  bundleIdPrefix: io.github.dionho
+  deploymentTarget:
+    iOS: "26.0"
+    watchOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  developmentLanguage: en
+
+settings:
+  base:
+    # Change these two if you fork the project: the bundle ID must be unique to your
+    # Apple Developer account. The watch app's ID must start with the host app's ID.
+    APP_BUNDLE_ID: io.github.dionho.wristcue
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+    DEAD_CODE_STRIPPING: "YES"
+    LOCALIZATION_PREFERS_STRING_CATALOGS: "YES"
+
+packages:
+  WristcueKit:
+    path: WristcueKit
+
+targets:
+  # iOS host app. It only explains that the app lives on the watch.
+  Wristcue:
+    type: application
+    platform: iOS
+    sources:
+      - path: WristcuePhone
+    dependencies:
+      - target: WristcueWatchApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        PRODUCT_NAME: Slidecue
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: WristcuePhone/Info.plist
+      properties:
+        CFBundleDisplayName: Slidecue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        ITSAppUsesNonExemptEncryption: false
+
+  # The actual app: a Bluetooth LE central that talks to the PC companion.
+  WristcueWatchApp:
+    type: application
+    platform: watchOS
+    sources:
+      - path: WristcueWatch
+    dependencies:
+      - package: WristcueKit
+      - target: WristcueWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).watchkitapp
+        # Must differ from the host's product name: both end up side by side in the
+        # archive's dSYMs folder. The name people see is CFBundleDisplayName below.
+        PRODUCT_NAME: SlidecueWatch
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: WristcueWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Slidecue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: $(APP_BUNDLE_ID)
+        WKRunsIndependentlyOfCompanionApp: true
+        NSBluetoothAlwaysUsageDescription: Slidecue connects to the Slidecue program on your computer over Bluetooth to change slides and move the pointer.
+        # Keeps the link to the PC while the app is shown dimmed with the wrist down
+        # (watchOS 9+). The app disconnects itself when it leaves the screen.
+        UIBackgroundModes:
+          - bluetooth-central
+        # Extended runtime session type used to keep the app frontmost for up to an hour
+        # during a talk. None of the session types describes a presentation remote; this
+        # is acceptable for internal TestFlight builds, not for App Store review.
+        WKBackgroundModes:
+          - mindfulness
+        # Only HMAC/X25519/HKDF for authentication; nothing is encrypted.
+        ITSAppUsesNonExemptEncryption: false
+
+  # Complications for the watch face and the Smart Stack. They only launch the app.
+  WristcueWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: WristcueWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).watchkitapp.widgets
+        PRODUCT_NAME: SlidecueWidgets
+        SKIP_INSTALL: "YES"
+    info:
+      path: WristcueWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Slidecue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+schemes:
+  Wristcue:
+    build:
+      targets:
+        Wristcue: all
+        WristcueWatchApp: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  WristcueWatchApp:
+    build:
+      targets:
+        WristcueWatchApp: all
+    run:
+      config: Debug
+    archive:
+      config: Release

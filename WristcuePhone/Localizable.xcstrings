@@ -1,0 +1,59 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Open Slidecue on the watch, tap Pair computer and pick your computer." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slidecue auf der Watch öffnen, „PC koppeln“ tippen und deinen PC wählen."
+          }
+        }
+      }
+    },
+    "Slidecue" : {
+      "shouldTranslate" : false
+    },
+    "Start the Slidecue program on your Windows or Ubuntu computer and choose Pair watch." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Programm Slidecue auf deinem Windows- oder Ubuntu-PC starten und „Watch koppeln“ wählen."
+          }
+        }
+      }
+    },
+    "This app runs on your Apple Watch. It changes slides on your computer over Bluetooth, directly from the watch; the iPhone is not needed during a talk." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese App läuft auf deiner Apple Watch. Sie schaltet die Folien auf deinem PC per Bluetooth weiter, direkt von der Uhr; das iPhone wird im Vortrag nicht gebraucht."
+          }
+        }
+      }
+    },
+    "Type the six-digit code from the watch into the computer. From then on they find each other without a code." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den sechsstelligen Code von der Watch am PC eingeben. Danach finden sich beide ohne Code."
+          }
+        }
+      }
+    },
+    "Version %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version %@"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

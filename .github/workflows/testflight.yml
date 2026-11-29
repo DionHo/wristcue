@@ -1,0 +1,210 @@
+name: TestFlight
+
+# Builds the app, signs it with Apple's cloud-managed distribution certificate and uploads
+# it to App Store Connect / TestFlight. No Mac needed: everything runs on a GitHub runner.
+#
+# Start it by hand (Actions > TestFlight > Run workflow, once this file is on the default
+# branch), or push a commit to a claude/** work branch whose message contains "[testflight]"
+# (upload) or "[testflight-check]" (signing only). The commit route exists because a
+# manual-only workflow can't be started before it is on the default branch. TestFlight
+# builds expire after 90 days, so run it again before that.
+#
+# Required repository secrets (Settings > Secrets and variables > Actions):
+#   APPLE_TEAM_ID          10-character team ID of the Apple Developer account
+#   APPSTORE_KEY_ID        key ID of an App Store Connect API key (role: Admin)
+#   APPSTORE_ISSUER_ID     issuer ID shown next to the API keys
+#   APPSTORE_PRIVATE_KEY   contents of the downloaded AuthKey_XXXX.p8 file
+# Optional repository variable:
+#   APP_BUNDLE_ID          bundle ID of the iOS host app (default: see project.yml)
+#
+# See docs/DEPLOYMENT.md for the full walkthrough.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload to TestFlight (off = only check that signing works)
+        type: boolean
+        default: true
+  push:
+    # Only commits that ask for it; see the job condition.
+    branches: ['claude/**']
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    name: Archive, sign, upload
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || contains(github.event.head_commit.message, '[testflight]')
+      || contains(github.event.head_commit.message, '[testflight-check]')
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+      ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+      BUNDLE_ID_OVERRIDE: ${{ vars.APP_BUNDLE_ID }}
+      UPLOAD: ${{ (github.event_name == 'workflow_dispatch' && inputs.upload) || (github.event_name == 'push' && !contains(github.event.head_commit.message, '[testflight-check]')) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # GitHub's Xcode 27 image (label xcode-27, macOS 27, arm64): App Store Connect requires
+      # the iOS 27 SDK for uploads from April 2027, and the macOS 26 image only carries
+      # Xcode 26.x. The newest stable Xcode on the image is selected on purpose (betas and
+      # release candidates skipped) and logged.
+      - name: Select the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -E '/Xcode_[0-9]+(\.[0-9]+)*\.app$' | sort -V | tail -1)
+          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -iE "watch|iphone" || true
+
+      - name: Check secrets and install the API key
+        env:
+          PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+        run: |
+          missing=0
+          for name in TEAM_ID KEY_ID ISSUER_ID PRIVATE_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret for $name is missing. See docs/DEPLOYMENT.md."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          mkdir -p "$RUNNER_TEMP/keys"
+          KEY_PATH="$RUNNER_TEMP/keys/AuthKey_${KEY_ID}.p8"
+          printf '%s\n' "$PRIVATE_KEY" > "$KEY_PATH"
+          if ! grep -q "BEGIN PRIVATE KEY" "$KEY_PATH"; then
+            # Also accept the key pasted as base64.
+            printf '%s' "$PRIVATE_KEY" | base64 --decode > "$KEY_PATH" || true
+          fi
+          if ! grep -q "BEGIN PRIVATE KEY" "$KEY_PATH"; then
+            echo "::error::APPSTORE_PRIVATE_KEY does not look like a .p8 key (paste the whole file, including the BEGIN/END lines)."
+            exit 1
+          fi
+          chmod 600 "$KEY_PATH"
+          echo "KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      # Unsigned, as in pokit-watch: no target needs an entitlement (no App Group), and
+      # signing in the export step avoids creating a development certificate on every run
+      # of this throw-away machine.
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          # A timestamp is always higher than the last build number, whatever happened before.
+          BUILD_NUMBER="$(date -u +%y%m%d%H%M)"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          EXTRA=()
+          if [ -n "$BUNDLE_ID_OVERRIDE" ]; then
+            EXTRA+=("APP_BUNDLE_ID=$BUNDLE_ID_OVERRIDE")
+          fi
+          xcodebuild archive \
+            -project Wristcue.xcodeproj \
+            -scheme Wristcue \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Wristcue.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            "${EXTRA[@]}" \
+            | tee "$RUNNER_TEMP/archive.log" | grep -E "error|warning:|failed|FAILED|SUCCEEDED" || true
+          grep -q "ARCHIVE SUCCEEDED" "$RUNNER_TEMP/archive.log"
+          # The SDKs that went into the upload, for the log and the summary.
+          APP="$RUNNER_TEMP/Wristcue.xcarchive/Products/Applications/Slidecue.app"
+          PHONE_SDK=$(/usr/libexec/PlistBuddy -c "Print :DTSDKName" "$APP/Info.plist")
+          WATCH_SDK=$(/usr/libexec/PlistBuddy -c "Print :DTSDKName" "$APP/Watch/SlidecueWatch.app/Info.plist")
+          XCODE=$(/usr/libexec/PlistBuddy -c "Print :DTXcode" "$APP/Info.plist")
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          echo "Built $VERSION with $PHONE_SDK / $WATCH_SDK (Xcode $XCODE)"
+          echo "BUILT_WITH=$PHONE_SDK / $WATCH_SDK (DTXcode $XCODE)" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Sign and export
+        run: |
+          set -o pipefail
+          DESTINATION=export
+          if [ "$UPLOAD" = "true" ]; then
+            DESTINATION=upload
+          fi
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>$DESTINATION</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>$TEAM_ID</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>testFlightInternalTestingOnly</key>
+            <true/>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Wristcue.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID" \
+            2>&1 | tee "$RUNNER_TEMP/export.log"
+          grep -q "EXPORT SUCCEEDED" "$RUNNER_TEMP/export.log"
+
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "### Slidecue $APP_VERSION, build $BUILD_NUMBER"
+            echo "Built with $BUILT_WITH."
+            if [ "$UPLOAD" = "true" ]; then
+              echo "Uploaded to App Store Connect. Processing takes 5–30 minutes; after that the build shows up in TestFlight."
+            else
+              echo "Signing worked. Nothing was uploaded (signing check only)."
+            fi
+            # Warnings App Store Connect returns with the upload, such as the SDK version issue.
+            if grep -q "App Store Connect Warning" "$RUNNER_TEMP/export.log"; then
+              echo ""
+              echo "App Store Connect warnings:"
+              grep "App Store Connect Warning" "$RUNNER_TEMP/export.log" | sed 's/^/- /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - name: Keep logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testflight-logs
+          path: |
+            ${{ runner.temp }}/archive.log
+            ${{ runner.temp }}/export.log
+            ${{ runner.temp }}/export/*.log
+            ${{ runner.temp }}/export/*.plist
+          if-no-files-found: ignore
