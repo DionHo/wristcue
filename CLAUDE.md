@@ -29,7 +29,9 @@ Nothing Apple-specific can be built locally without a Mac. GitHub Actions is the
 - `swift test --package-path WristcueKit` wherever a Swift toolchain exists. In a Linux
   session without one, Docker does it (start `dockerd` if it is not running):
   `docker run --rm -v "$PWD":/src -w /src swift:6.4-noble swift test --package-path WristcueKit`
-  (mount the whole repo: the tests read `fixtures/`).
+  (mount the whole repo: the tests read `fixtures/`). On Linux the package pulls swift-crypto
+  from GitHub; behind the session's proxy add `--network host -e HTTPS_PROXY -e
+  GIT_SSL_CAINFO=/ca.crt -v /root/.ccr/ca-bundle.crt:/ca.crt:ro`.
 - Before pushing app code, a free syntax check (syntax only, no types):
   `docker run --rm -v "$PWD":/src -w /src swift:6.4-noble bash -c 'for f in $(find WristcueWatch WristcueWidgets WristcuePhone -name "*.swift"); do swiftc -frontend -parse "$f" || exit 1; done'`
 - Every push (outside `desktop/`) runs `.github/workflows/build.yml`: WristcueKit tests on
