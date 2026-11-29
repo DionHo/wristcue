@@ -142,7 +142,7 @@ impl eframe::App for SlidecueApp {
 }
 
 fn tray_state(state: &UiState) -> TrayState {
-    if matches!(state.ble, BleState::Error(_)) || matches!(state.input, InputState::Error(_)) {
+    if matches!(state.ble, BleState::Error(_) | BleState::Aborted(_)) || matches!(state.input, InputState::Error(_)) {
         TrayState::Error
     } else if !state.connected.is_empty() {
         TrayState::Connected
@@ -218,7 +218,9 @@ impl SlidecueApp {
             (BleState::Ready, Some(name)) => (p.ok_fill, p.ok_text, trf("Connected with {}", &[name]), keys_line(state)),
             (BleState::Ready, None) => (ui.visuals().faint_bg_color, ui.visuals().text_color(), tr("Ready – waiting for the watch").to_owned(), keys_line(state)),
             (BleState::Starting, _) => (ui.visuals().faint_bg_color, ui.visuals().text_color(), tr("Starting Bluetooth …").to_owned(), String::new()),
-            (BleState::Error(_), _) => (ui.visuals().faint_bg_color, ui.visuals().text_color(), tr("Not ready").to_owned(), tr("The watch cannot find this PC.").to_owned()),
+            (BleState::Error(_) | BleState::Aborted(_), _) => {
+                (ui.visuals().faint_bg_color, ui.visuals().text_color(), tr("Not ready").to_owned(), tr("The watch cannot find this PC.").to_owned())
+            }
         };
         card(ui, fill, |ui| {
             ui.label(RichText::new(title).size(16.0).strong().color(color));
@@ -230,8 +232,24 @@ impl SlidecueApp {
 
     fn banners(&self, ui: &mut egui::Ui, state: &UiState) {
         let p = palette(ui);
-        if let BleState::Error(e) = &state.ble {
-            let (title, detail) = ble_text(e);
+        let aborted;
+        let shown = match &state.ble {
+            BleState::Error(e) => Some(e),
+            BleState::Aborted(reason) => {
+                aborted = BleError::Other(reason.clone());
+                Some(&aborted)
+            }
+            _ => None,
+        };
+        if let Some(e) = shown {
+            let (title, detail) = if matches!(state.ble, BleState::Aborted(_)) {
+                (
+                    tr("Windows keeps stopping the Bluetooth advertising – Slidecue keeps trying.").to_owned(),
+                    Some(tr("Known with some adapter drivers. Often helps: switch Bluetooth off and on, update the Bluetooth driver (Intel adapters), or restart the PC.")),
+                )
+            } else {
+                ble_text(e)
+            };
             card(ui, p.error_fill, |ui| {
                 ui.label(RichText::new(title).strong().color(p.error_text));
                 if let Some(detail) = detail {
@@ -243,7 +261,12 @@ impl SlidecueApp {
                     }
                     if ui.button(tr("Copy details")).clicked() {
                         let status = wristcue_ble::adapter_status().map(|s| format!("{s:?}")).unwrap_or_else(|e| e.to_string());
-                        ui.ctx().copy_text(format!("Slidecue {} – {e:?} – {status}", env!("CARGO_PKG_VERSION")));
+                        let mut text = format!("Slidecue {}\n{}\n{e:?}\n{status}\n", env!("CARGO_PKG_VERSION"), system::os_version());
+                        for line in &state.debug {
+                            text.push_str(line);
+                            text.push('\n');
+                        }
+                        ui.ctx().copy_text(text);
                     }
                 });
             });

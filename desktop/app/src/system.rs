@@ -9,6 +9,30 @@ pub const TRAY_CONNECTED: &[u8] = include_bytes!("../assets/tray-connected.rgba"
 pub const TRAY_ERROR: &[u8] = include_bytes!("../assets/tray-error.rgba");
 pub const WINDOW_ICON: &[u8] = include_bytes!("../assets/window-64.rgba");
 
+/// The operating system and its version, for "Copy details".
+pub fn os_version() -> String {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: a GUI process would otherwise flash a console window.
+        if let Ok(out) = std::process::Command::new("cmd").args(["/c", "ver"]).creation_flags(0x0800_0000).output() {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(text) = std::fs::read_to_string("/etc/os-release") {
+            if let Some(line) = text.lines().find(|l| l.starts_with("PRETTY_NAME=")) {
+                return line.trim_start_matches("PRETTY_NAME=").trim_matches('"').to_owned();
+            }
+        }
+    }
+    std::env::consts::OS.to_owned()
+}
+
 /// The file to start at login: the AppImage itself when running from one (the binary
 /// inside lives in a temporary mount), otherwise this executable.
 fn launch_path() -> Option<PathBuf> {

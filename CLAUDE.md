@@ -77,8 +77,14 @@ before editing. Swift language mode 5.
   Screenshots of the window (demo mode) in `docs/screenshots/pc-*.png`.
 - Protocol: Python reference, Rust and Swift agree byte for byte (`fixtures/protocol`).
   Should be reviewed by someone else before real use.
-- Unverified until tried on hardware: unpackaged WinRT GATT server on the owner's adapter
-  (use `Slidecue-Probe.exe` first), watch ↔ Windows/BlueZ peripheral in practice, how long
+- First probe run on the owner's Windows PC (2026-11-29): adapter reports the peripheral
+  role, the unpackaged GATT server registers without admin rights, but advertising goes
+  straight to Aborted with BluetoothError Success. Known with some Intel drivers (sometimes
+  transient: Aborted, then Started). The Windows backend now judges the status only after
+  3 s and rebuilds the service with another advertising variant while it stays aborted;
+  the probe also tries a variant without the service UUID (diagnostic). Waiting for the
+  owner's next probe output.
+- Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
   the link holds with the wrist down (frontmost state, mindfulness session), haptics while
   dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the
   window is hidden, SendInput into PowerPoint, the elevation check.

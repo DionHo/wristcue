@@ -30,6 +30,10 @@ pub struct ServiceSpec {
     /// Local name in the advertisement. Only BlueZ honours it; Windows always advertises the
     /// computer's Bluetooth name and needs admin rights to change it.
     pub local_name: Option<&'static str>,
+    /// Windows: also try an advertisement without the service UUID when the others abort.
+    /// Useless for the watch (it scans for the UUID); only the probe uses it, to tell a
+    /// driver that can't advertise at all from one that refuses the UUID.
+    pub diagnostic: bool,
 }
 
 /// Identifies a connected central for the lifetime of its connection: the WinRT device id
@@ -93,6 +97,8 @@ pub enum BleEvent {
     Subscribed { client: Option<ClientId> },
     Unsubscribed { client: Option<ClientId> },
     Error(BleError),
+    /// Details for diagnostics (advertising status changes, retries); not for the user.
+    Log(String),
 }
 
 /// The value of the info characteristic; the caller may change it at any time (for the

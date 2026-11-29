@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use windows::core::{Ref, GUID, HSTRING};
 use windows::Devices::Bluetooth::GenericAttributeProfile::{
@@ -51,10 +52,12 @@ impl WinPeripheral {
                 unsafe {
                     let _ = RoInitialize(RO_INIT_MULTITHREADED);
                 }
-                match Service::create(spec, info, events.clone(), worker_limits) {
+                let variants = Variant::list(spec.diagnostic);
+                match Service::create(spec, info.clone(), events.clone(), worker_limits.clone(), variants[0]) {
                     Ok(service) => {
                         let _ = ready_tx.send(Ok(()));
-                        service.run(command_rx, &events);
+                        let mut worker = Worker { spec, info, events, limits: worker_limits, variants, service: Some(service) };
+                        worker.run(command_rx);
                     }
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -98,12 +101,127 @@ struct Service {
     _rx: GattLocalCharacteristic,
 }
 
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.provider.StopAdvertising();
+    }
+}
+
+/// How advertising is started. Windows decides what goes into the packet; drivers differ
+/// in which of these they accept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Variant {
+    /// Connectable and discoverable: the service UUID is advertised. What the watch needs.
+    ConnectableDiscoverable,
+    /// `StartAdvertising()` with Windows' defaults.
+    Default,
+    /// Connectable without the UUID: diagnostic only (the probe).
+    ConnectableOnly,
+}
+
+impl Variant {
+    fn list(diagnostic: bool) -> &'static [Variant] {
+        if diagnostic {
+            &[Variant::ConnectableDiscoverable, Variant::Default, Variant::ConnectableOnly]
+        } else {
+            &[Variant::ConnectableDiscoverable, Variant::Default]
+        }
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            Variant::ConnectableDiscoverable => "connectable + discoverable (service UUID advertised)",
+            Variant::Default => "Windows defaults",
+            Variant::ConnectableOnly => "connectable only, without service UUID (diagnostic)",
+        }
+    }
+}
+
+/// Some drivers report Aborted first and Started a moment later; only a status that holds
+/// for this long counts.
+const GRACE: Duration = Duration::from_secs(3);
+
+/// Owns the service on the worker thread: forwards notifications, watches the advertising
+/// status and, while it stays aborted, rebuilds the service with the next variant.
+struct Worker {
+    spec: ServiceSpec,
+    info: InfoValue,
+    events: Sender<BleEvent>,
+    limits: Arc<Mutex<HashMap<ClientId, usize>>>,
+    variants: &'static [Variant],
+    service: Option<Service>,
+}
+
+impl Worker {
+    fn run(&mut self, commands: mpsc::Receiver<Command>) {
+        let mut attempt = 0usize;
+        let mut since = Instant::now();
+        let mut reported: Option<AdvertisingState> = None;
+        loop {
+            match commands.recv_timeout(Duration::from_millis(500)) {
+                Ok(Command::Notify(client, data)) => {
+                    if let Some(service) = &self.service {
+                        if let Err(e) = service.notify(&client, &data) {
+                            let _ = self.events.send(BleEvent::Error(BleError::Other(format!("notification: {e}"))));
+                        }
+                    }
+                }
+                Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+
+            let status = self.service.as_ref().map(Service::status);
+            let state = match status {
+                Some(s) if s == GattServiceProviderAdvertisementStatus::Started => Some(AdvertisingState::Started),
+                Some(s) if s == GattServiceProviderAdvertisementStatus::StartedWithoutAllAdvertisementData => Some(AdvertisingState::StartedPartially),
+                _ => None,
+            };
+            if let Some(state) = state {
+                if reported.as_ref() != Some(&state) {
+                    let _ = self.events.send(BleEvent::Log(format!("advertising runs ({})", self.variants[attempt % self.variants.len()].describe())));
+                    let _ = self.events.send(BleEvent::Advertising(state.clone()));
+                    reported = Some(state);
+                }
+                continue;
+            }
+            if since.elapsed() < GRACE {
+                continue;
+            }
+            if !matches!(reported, Some(AdvertisingState::Aborted(_))) {
+                let name = status.map(status_name).unwrap_or("no service");
+                let reason = format!("advertising {name} after {} attempt(s)", attempt + 1);
+                let _ = self.events.send(BleEvent::Advertising(AdvertisingState::Aborted(reason.clone())));
+                reported = Some(AdvertisingState::Aborted(reason));
+            }
+            // Retry quickly a few times, then slowly, for as long as the app runs.
+            let interval = if attempt < 6 { Duration::from_secs(4) } else { Duration::from_secs(20) };
+            if since.elapsed() < interval {
+                continue;
+            }
+            attempt += 1;
+            since = Instant::now();
+            let variant = self.variants[attempt % self.variants.len()];
+            let _ = self.events.send(BleEvent::Log(format!("rebuilding the service, attempt {}", attempt + 1)));
+            self.service = None; // stop and release before registering the UUID again
+            match Service::create(self.spec, self.info.clone(), self.events.clone(), self.limits.clone(), variant) {
+                Ok(service) => self.service = Some(service),
+                Err(e) => {
+                    let _ = self.events.send(BleEvent::Log(format!("rebuild failed: {e}")));
+                }
+            }
+        }
+        self.service = None;
+        let _ = self.events.send(BleEvent::Advertising(AdvertisingState::Stopped));
+    }
+}
+
 impl Service {
     fn create(
         spec: ServiceSpec,
         info: InfoValue,
         events: Sender<BleEvent>,
         limits: Arc<Mutex<HashMap<ClientId, usize>>>,
+        variant: Variant,
     ) -> Result<Self, BleError> {
         let status = adapter_status()?;
         if !status.low_energy {
@@ -211,16 +329,9 @@ impl Service {
                     let Ok(args) = args.ok() else { return Ok(()) };
                     let status = args.Status().unwrap_or(GattServiceProviderAdvertisementStatus::Stopped);
                     let error = args.Error().unwrap_or(BluetoothError::Success);
-                    let state = if status == GattServiceProviderAdvertisementStatus::Started {
-                        AdvertisingState::Started
-                    } else if status == GattServiceProviderAdvertisementStatus::StartedWithoutAllAdvertisementData {
-                        AdvertisingState::StartedPartially
-                    } else if status == GattServiceProviderAdvertisementStatus::Aborted {
-                        AdvertisingState::Aborted(describe(error))
-                    } else {
-                        AdvertisingState::Stopped
-                    };
-                    let _ = advert_events.send(BleEvent::Advertising(state));
+                    // Only logged: some Intel drivers report Aborted first and Started a moment
+                    // later, so the worker judges the status after a grace period.
+                    let _ = advert_events.send(BleEvent::Log(format!("advertising status {} ({})", status_name(status), describe(error))));
                     if error == BluetoothError::DisabledByPolicy || error == BluetoothError::DisabledByUser {
                         let _ = advert_events.send(BleEvent::Error(BleError::AdvertisingDisabled));
                     }
@@ -229,28 +340,24 @@ impl Service {
             ))
             .map_err(winrt)?;
 
-        let params = GattServiceProviderAdvertisingParameters::new().map_err(winrt)?;
-        // Both must be set: only a connectable, discoverable provider puts the service UUID
-        // into the advertisement, and the watch scans for exactly that.
-        params.SetIsConnectable(true).map_err(winrt)?;
-        params.SetIsDiscoverable(true).map_err(winrt)?;
-        provider.StartAdvertisingWithParameters(&params).map_err(winrt)?;
+        let _ = events.send(BleEvent::Log(format!("starting advertising: {}", variant.describe())));
+        match variant {
+            Variant::ConnectableDiscoverable | Variant::ConnectableOnly => {
+                let params = GattServiceProviderAdvertisingParameters::new().map_err(winrt)?;
+                // Both must be set for the watch: only a connectable, discoverable provider
+                // puts the service UUID into the advertisement, and the watch scans for it.
+                params.SetIsConnectable(true).map_err(winrt)?;
+                params.SetIsDiscoverable(variant == Variant::ConnectableDiscoverable).map_err(winrt)?;
+                provider.StartAdvertisingWithParameters(&params).map_err(winrt)?;
+            }
+            Variant::Default => provider.StartAdvertising().map_err(winrt)?,
+        }
 
         Ok(Self { provider, tx: tx_ch, _info: info_ch, _rx: rx_ch })
     }
 
-    fn run(self, commands: mpsc::Receiver<Command>, events: &Sender<BleEvent>) {
-        while let Ok(command) = commands.recv() {
-            match command {
-                Command::Notify(client, data) => {
-                    if let Err(e) = self.notify(&client, &data) {
-                        let _ = events.send(BleEvent::Error(BleError::Other(format!("notification: {e}"))));
-                    }
-                }
-                Command::Stop => break,
-            }
-        }
-        let _ = self.provider.StopAdvertising();
+    fn status(&self) -> GattServiceProviderAdvertisementStatus {
+        self.provider.AdvertisementStatus().unwrap_or(GattServiceProviderAdvertisementStatus::Stopped)
     }
 
     fn notify(&self, client: &ClientId, data: &[u8]) -> windows::core::Result<()> {
@@ -328,6 +435,17 @@ fn check(error: BluetoothError) -> Result<(), BleError> {
         Err(BleError::PeripheralRoleUnsupported)
     } else {
         Err(BleError::Other(describe(error)))
+    }
+}
+
+fn status_name(status: GattServiceProviderAdvertisementStatus) -> &'static str {
+    match status {
+        s if s == GattServiceProviderAdvertisementStatus::Created => "created",
+        s if s == GattServiceProviderAdvertisementStatus::Stopped => "stopped",
+        s if s == GattServiceProviderAdvertisementStatus::Started => "started",
+        s if s == GattServiceProviderAdvertisementStatus::Aborted => "aborted",
+        s if s == GattServiceProviderAdvertisementStatus::StartedWithoutAllAdvertisementData => "started without all data",
+        _ => "unknown",
     }
 }
 

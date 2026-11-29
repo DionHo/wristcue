@@ -31,6 +31,9 @@ pub enum BleState {
     Starting,
     Ready,
     Error(BleError),
+    /// The service is registered but Windows keeps aborting the advertising; the backend
+    /// keeps retrying.
+    Aborted(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +80,8 @@ pub struct UiState {
     pub log: VecDeque<(String, String)>,
     pub warning: Option<(InputError, Instant)>,
     pub keys_in_file: bool,
+    /// Bluetooth details (advertising status, retries) for "Copy details".
+    pub debug: VecDeque<String>,
 }
 
 impl UiState {
@@ -90,6 +95,7 @@ impl UiState {
             log: VecDeque::new(),
             warning: None,
             keys_in_file: false,
+            debug: VecDeque::new(),
         }
     }
 }
@@ -196,7 +202,7 @@ impl Controller {
     fn start_bluetooth(&mut self) {
         self.ble = None;
         self.update_ui(|ui| ui.ble = BleState::Starting);
-        let spec = ServiceSpec { service: uuids::SERVICE, info: uuids::INFO, rx: uuids::RX, tx: uuids::TX, local_name: Some("Slidecue") };
+        let spec = ServiceSpec { service: uuids::SERVICE, info: uuids::INFO, rx: uuids::RX, tx: uuids::TX, local_name: Some("Slidecue"), diagnostic: false };
         match Peripheral::start(spec, self.info.clone(), self.events_tx.clone()) {
             Ok(peripheral) => {
                 self.ble = Some(peripheral);
@@ -349,8 +355,7 @@ impl Controller {
                 self.update_ui(|ui| ui.ble = BleState::Ready);
             }
             BleEvent::Advertising(AdvertisingState::Aborted(reason)) => {
-                self.log(&format!("advertising aborted: {reason}"));
-                self.update_ui(|ui| ui.ble = BleState::Error(BleError::Other(reason)));
+                self.update_ui(|ui| ui.ble = BleState::Aborted(reason));
             }
             BleEvent::Advertising(AdvertisingState::Stopped) | BleEvent::Subscribed { .. } => {}
             BleEvent::Unsubscribed { client: Some(client) } => {
@@ -365,6 +370,15 @@ impl Controller {
                 self.update_ui(|ui| ui.ble = BleState::Error(BleError::AdvertisingDisabled));
             }
             BleEvent::Error(e) => self.log(&format!("Bluetooth: {e}")),
+            BleEvent::Log(text) => {
+                let line = format!("{} {text}", clock());
+                self.update_ui(|ui| {
+                    ui.debug.push_back(line);
+                    while ui.debug.len() > 40 {
+                        ui.debug.pop_front();
+                    }
+                });
+            }
             BleEvent::Write { client, data, mtu } => {
                 let entry = self.clients.entry(client.clone()).or_insert_with(|| Client {
                     reassembler: Reassembler::default(),

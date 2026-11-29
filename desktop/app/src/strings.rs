@@ -95,6 +95,14 @@ const GERMAN: &[(&str, &str)] = &[
     ("The Bluetooth service (bluetoothd) is not running.", "Der Bluetooth-Dienst (bluetoothd) läuft nicht."),
     ("Bluetooth error: {}", "Bluetooth-Fehler: {}"),
     (
+        "Windows keeps stopping the Bluetooth advertising – Slidecue keeps trying.",
+        "Windows bricht die Bluetooth-Werbung immer wieder ab – Slidecue versucht es weiter.",
+    ),
+    (
+        "Known with some adapter drivers. Often helps: switch Bluetooth off and on, update the Bluetooth driver (Intel adapters), or restart the PC.",
+        "Bekannt bei manchen Adapter-Treibern. Oft hilft: Bluetooth aus- und wieder einschalten, den Bluetooth-Treiber aktualisieren (Intel-Adapter) oder den PC neu starten.",
+    ),
+    (
         "Target window runs as administrator – key presses are blocked. Start the presentation without admin rights.",
         "Zielfenster läuft als Administrator – Tastendrücke werden blockiert. Präsentation ohne Adminrechte starten.",
     ),

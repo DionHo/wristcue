@@ -19,6 +19,7 @@ const SPEC: ServiceSpec = ServiceSpec {
     rx: 0xD5B8E34D_30D4_4B2F_ADD0_6EC11AEC7513,
     tx: 0xD5B8E34E_30D4_4B2F_ADD0_6EC11AEC7513,
     local_name: Some("Slidecue probe"),
+    diagnostic: true,
 };
 
 fn main() {
@@ -32,6 +33,9 @@ fn main() {
 }
 
 fn run(started: Instant) -> i32 {
+    if let Some(version) = windows_version() {
+        println!("System:           {version}");
+    }
     match adapter_status() {
         Ok(status) => {
             println!("Adapter:          {} ({})", if status.name.is_empty() { "?" } else { &status.name }, status.address);
@@ -70,6 +74,8 @@ fn run(started: Instant) -> i32 {
         }
     };
     println!("\nGATT server registered. Waiting for clients …");
+    println!("If Windows aborts the advertising, the probe rebuilds the service and tries");
+    println!("other ways to advertise every few seconds; leave it running for a minute.");
     println!("Test: nRF Connect › Scanner › filter for the service › Connect › read info,");
     println!("subscribe to tx, write some bytes to rx: they come back as a notification.\n");
 
@@ -92,6 +98,7 @@ fn run(started: Instant) -> i32 {
                         peripheral.notify(&client, &data);
                         println!("[{t:7.1}s] echoed as notification (limit {:?})", peripheral.notify_limit(&client));
                     }
+                    BleEvent::Log(text) => println!("[{t:7.1}s] {text}"),
                     other => println!("[{t:7.1}s] {other:?}"),
                 }
                 let _ = std::io::stdout().flush();
@@ -103,6 +110,16 @@ fn run(started: Instant) -> i32 {
     drop(peripheral);
     println!("Stopped.");
     0
+}
+
+/// "Microsoft Windows [Version 10.0.26100.2314]": the build matters for Bluetooth bugs.
+fn windows_version() -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let out = std::process::Command::new("cmd").args(["/c", "ver"]).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!text.is_empty()).then_some(text)
 }
 
 fn yes_no(v: bool) -> &'static str {
