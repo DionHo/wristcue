@@ -134,7 +134,7 @@ struct TouchpadGesture {
     /// Steering along the edge: distance from the entry point (points) that does nothing
     /// yet, against creeping, then units per second per point, up to a maximum distance.
     private static let edgeDeadZone: Double = 2
-    private static let edgeRate: Double = 10.5
+    private static let edgeRate: Double = 5.25
     private static let edgeMaxDistance: Double = 26
 
     private var start: Date?
