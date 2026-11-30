@@ -69,67 +69,54 @@ before editing. Swift language mode 5.
 ## State of things
 
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
-  artifacts; `docs/DESIGN.md` is the copy in the repository). Everything below is built and
-  green in CI; nothing has run on the owner's watch or PCs yet.
-- Watch app 0.2.8: pairing, session, slides, mouse pad, computers/settings, tips,
-  diagnostics, complication; screenshots from the simulator's demo mode in `docs/screenshots/`.
-- PC app: pairing UI, sessions, input on all three backends, tray, autostart, key store.
-  Screenshots of the window (demo mode) in `docs/screenshots/pc-*.png`.
+  artifacts; `docs/DESIGN.md` is the copy in the repository).
+- Current versions: watch app 0.2.8 (TestFlight), PC app 0.1.3 (`Slidecue.exe` from the
+  Desktop workflow artifacts), probe 0.1.3. `main` = `3ede257` (fast-forwarded on the owner's
+  request; `main` holds no other commits). Watch 0.2.3+ and PC 0.1.3+ belong together (old
+  PC + new watch = double acceleration).
+- Verified on the owner's Windows PC + watch (2026-11-29/30): pairing, slide changes, a
+  link that stays up and reconnects (after the fixes below), the mouse pad with
+  acceleration and edge motion. Screenshots of the watch (simulator demo mode) and of the
+  PC window (headless demo mode) in `docs/screenshots/`.
+- Windows advertising on the owner's PC (MediaTek MT7922 / AMD RZ616, driver 24.34.2.208,
+  Windows 11 build 26200): the driver aborts every connectable advertisement with our
+  128-bit service UUID (BluetoothError Success) but starts 16-bit ones; the unpackaged,
+  non-admin GATT server itself is fine. Fix: fallback service UUID `D5B8` (16-bit, not
+  SIG-assigned, `docs/PROTOCOL.md`); Windows tries 128-bit, then `D5B8`, then extended
+  advertising, judging each after 3 s; the watch scans for both. The probe surveys all six
+  variants (5 s each, `RESULT n/6` lines) and keeps the first that starts; on the owner's
+  PC: 128-bit aborted, `D5B8` started, extended aborted, Heart Rate started, the two
+  non-discoverable ones stay "created". Details in `docs/RESEARCH.md`.
+- Link stability fixes (watch 0.2.2 / PC 0.1.2; owner: robust since): the watch restarts its
+  scan every 10 s while searching and after a failed connect (CoreBluetooth reports a
+  peripheral once per scan), retries at once when a PC is lost during setup, and ignores
+  service changes of other apps' GATT services; the Windows backend never rebuilds the
+  service while a watch is connected (subscribed and wrote within 30 s), goes back to the
+  variant that worked first and resets its retry count after a success. "Copy details" in
+  the PC window lists advertising status, subscriptions and hello/ready/bye (last 100 lines).
+- Mouse pad (research in `docs/RESEARCH.md`, "Pointing on a small touch surface"; tuned with
+  the owner over watch 0.2.3–0.2.8, constants in `TouchpadGesture`, `MousePadView.swift`):
+  speed-dependent gain on the watch (1.6 → 9 between 40 and 600 pt/s, smooth step). Edge
+  zone: 10 pt along the *display's* edges (global drag coordinates vs. `screenBounds`),
+  usable by any touch that started on the pad; speed out across the edge from the depth in
+  the band (35 → 65 units/s; a speed from the distance since entering failed on the right
+  edge, where a fingertip's centre barely gets further); steering along the edge is a rubber
+  band from the entry point (5.25 units/s per pt beyond 2 pt, max 26 pt); haptic click on
+  entry; the watch's 30 Hz mouse timer integrates the edge velocity. Windows and X11 place
+  the pointer absolutely (`PointerTrack` absorbs rounding; X11 checked on Xvfb), so the OS
+  adds no acceleration; the Wayland portal stays relative (assumed unaccelerated,
+  unverified). Wrist motion (gyroscope) researched and postponed by the owner.
+- Not yet tried on hardware: the Ubuntu 24.04 PC at all (BlueZ peripheral, RemoteDesktop
+  portal on GNOME 46 with restore token, AppImage), how long the link holds with the wrist
+  down (frontmost state, mindfulness session), haptics while dimmed, the tray while the
+  window is hidden, the elevation check (admin target window), autostart.
 - Protocol: Python reference, Rust and Swift agree byte for byte (`fixtures/protocol`).
   Should be reviewed by someone else before real use.
-- Windows advertising on the owner's PC (MediaTek MT7922 / AMD RZ616, driver 24.34.2.208,
-  Windows 11 build 26200), found with the probe on 2026-11-29: peripheral role yes, the
-  unpackaged GATT server registers without admin rights, plain non-connectable advertising
-  starts, but every connectable advertisement with our 128-bit service UUID aborts at once
-  (BluetoothError Success). Microsoft's LE Explorer (Heart Rate) works, and so do our
-  characteristics under the 16-bit Heart Rate UUID: the driver refuses the 128-bit UUID, not
-  the unpackaged process. Fix (watch 0.2.1, PC 0.1.1): fallback service UUID `D5B8` (16-bit,
-  not SIG-assigned); Windows tries 128-bit, then `D5B8`, then extended advertising, judging
-  each after 3 s; the watch scans for both. The probe now surveys all six variants (5 s
-  each, `RESULT n/6` lines) and keeps the first that starts. Probe 0.1.1 on the owner's PC:
-  128-bit aborted, `D5B8` started, extended (128-bit) aborted, Heart Rate started, the two
-  non-discoverable ones stay "created"; the 16-bit starts log Aborted and Started in the same
-  instant.
-- First real use (2026-11-29, watch 0.2.1 + PC 0.1.1 on Windows): pairing works, slides
-  change, but the link dropped now and then and once did not come back. Fixes in watch 0.2.2
-  / PC 0.1.2 (not yet confirmed): the watch restarts its scan every 10 s while searching and
-  after a failed connect (CoreBluetooth reports a peripheral once per scan, so a failed
-  attempt left it stuck), retries at once when a PC is lost during setup, and ignores
-  service changes of other apps' GATT services; the Windows backend no longer rebuilds the
-  service while a watch is connected (subscribed and wrote within 30 s), goes back to the
-  variant that worked first and resets its retry count after a success. "Copy details" now
-  also lists subscriptions, hello/ready/bye (last 100 lines). Owner: the link is robust with
-  these versions.
-- Mouse pad (watch 0.2.3 / PC 0.1.3, owner's choice after the research in `docs/RESEARCH.md`):
-  speed-dependent gain on the watch (1.6 → 9 between 40 and 600 pt/s) and a RubberEdge edge
-  zone (armed only for a finger coming from the middle; speed from the distance to the entry
-  point; haptic click on entry). Windows and X11
-  now place the pointer absolutely (`PointerTrack` absorbs rounding), so the OS adds no
-  acceleration; the Wayland portal stays relative (assumed unaccelerated, unverified).
-  Watch 0.2.3 and PC 0.1.3 belong together (old PC + new watch = double acceleration).
-  Gyroscope pointer postponed. Owner's first try: edge zone far too wide (reached almost to
-  the middle) and edge motion far too fast (~30 % would do) → watch 0.2.4: band 6 pt inside
-  the pad (plus everything outside), 21 units/s per pt. Merged to `main` at 88930d3 (0.2.3).
-  Owner's next call → watch 0.2.5: the zone is measured from the *display's* edges (18 pt,
-  global coordinates vs. `screenBounds`), so it lies mostly outside the pad; any touch that
-  starts on the pad may use it (no more "armed only from the middle"). Owner: "much
-  better" → watch 0.2.6: band 10 pt, edge speed halved to 10.5 units/s per pt (merged to
-  `main` at 964a703). Then: the left edge worked, the right edge only steered (pointer did
-  not go on to the right): a fingertip's centre barely gets further once inside the right
-  band, and the speed came from the distance since entering. Watch 0.2.7: speed out across
-  the edge from the depth in the band (35 → 65 units/s), steering along the edge stays
-  rubber-band (10.5 per pt beyond 2 pt). Owner: "much better, the same on all edges" →
-  watch 0.2.8: steering along the edge halved to 5.25 units/s per pt.
-- Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
-  the link holds with the wrist down (frontmost state, mindfulness session), haptics while
-  dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the
-  window is hidden, SendInput into PowerPoint, the elevation check.
 - Double Tap works on the Next button only; the mouse pad has no Double Tap (the API needs a
   visible button and would clash with the touch area).
-- TestFlight: the first run stopped at the missing secrets (expected). On 2026-11-29 the
-  owner set the four secrets, registered the three bundle IDs and created the App Store
-  Connect record "Slidecue" (`docs/DEPLOYMENT.md`, steps 1–3); first upload attempted with
-  version 0.2.0.
+- TestFlight: secrets, bundle IDs and the App Store Connect record "Slidecue" are set up
+  (`docs/DEPLOYMENT.md`, steps 1–3); uploads 0.2.0 to 0.2.8 succeeded via `[testflight]`
+  commits on the `claude/…` branch.
 
 ## Conventions
 
