@@ -126,16 +126,18 @@ before editing. Swift language mode 5.
   the pointer absolutely (`PointerTrack` absorbs rounding; X11 checked on Xvfb), so the OS
   adds no acceleration; the Wayland portal stays relative (assumed unaccelerated,
   unverified). Wrist motion (gyroscope) researched and postponed by the owner.
-- Not yet tried on hardware: the Ubuntu 24.04 PC at all (BlueZ peripheral, RemoteDesktop
-  portal on GNOME 46 with restore token, AppImage), how long the link holds with the wrist
-  down (frontmost state, mindfulness session), haptics while dimmed, the tray while the
-  window is hidden, the elevation check (admin target window), autostart.
+- Ubuntu 24.04 (2026-11-30): pairing and a working link to the owner's Ubuntu PC (BlueZ
+  peripheral, AppImage); details of the input side (RemoteDesktop portal with restore
+  token, pointer acceleration there) not reported yet.
+- Not yet tried on hardware: how long the link holds with the wrist down (frontmost state,
+  mindfulness session), haptics while dimmed, the tray while the window is hidden, the
+  elevation check (admin target window), autostart, the debug log on a real drop.
 - Protocol: Python reference, Rust and Swift agree byte for byte (`fixtures/protocol`).
   Should be reviewed by someone else before real use.
-- Double Tap works on the Next button only; the mouse pad has no Double Tap (the API needs a
-  visible button and would clash with the touch area).
+- Double Tap presses Next (slides) and Enter (arrow keys); the mouse pad has none (the API
+  needs a visible button and would clash with the touch area).
 - TestFlight: secrets, bundle IDs and the App Store Connect record "Slidecue" are set up
-  (`docs/DEPLOYMENT.md`, steps 1–3); uploads 0.2.0 to 0.2.8 succeeded via `[testflight]`
+  (`docs/DEPLOYMENT.md`, steps 1–3); uploads 0.2.0 to 0.3.1 succeeded via `[testflight]`
   commits on the `claude/…` branch.
 
 ## Conventions
