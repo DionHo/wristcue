@@ -31,9 +31,21 @@ public enum ButtonAction: UInt8, Equatable {
     case up = 2
 }
 
+/// Keys of the arrow-key mode.
+public enum KeyCode: UInt8, Equatable {
+    case up = 0
+    case down = 1
+    case left = 2
+    case right = 3
+    case enter = 4
+    case backspace = 5
+}
+
 public enum Command: Equatable {
     case next
     case previous
+    /// One key of the arrow-key mode, pressed and released.
+    case key(KeyCode)
     /// Relative pointer movement in points; the PC applies speed and acceleration.
     case mouseMove(dx: Int16, dy: Int16)
     case mouseButton(MouseButton, ButtonAction)
@@ -41,11 +53,18 @@ public enum Command: Equatable {
     case scroll(Int8)
     case ping
     case bye
+    /// A diagnostics line for the PC's debug log; only sent when the PC asks for it (info
+    /// flag), never answered.
+    case log(String)
+
+    /// Longest diagnostics line, in bytes of UTF-8.
+    public static let maxLogLength = 400
 
     var encoded: Data {
         switch self {
         case .next: return Data([0x01])
         case .previous: return Data([0x02])
+        case let .key(key): return Data([0x03, key.rawValue])
         case let .mouseMove(dx, dy):
             var data = Data([0x10])
             data.append(le: UInt16(bitPattern: dx))
@@ -55,6 +74,7 @@ public enum Command: Equatable {
         case let .scroll(steps): return Data([0x12, UInt8(bitPattern: steps)])
         case .ping: return Data([0x30])
         case .bye: return Data([0x31])
+        case let .log(text): return Data([0x32]) + Data(clippedUTF8(text, to: Command.maxLogLength))
         }
     }
 }
@@ -177,4 +197,17 @@ public enum PCFrame: Equatable {
             return Data([UInt8](raw)[2..<6])
         }
     }
+}
+
+/// The UTF-8 bytes of `text`, cut to at most `limit` without splitting a character.
+func clippedUTF8(_ text: String, to limit: Int) -> [UInt8] {
+    var utf8 = [UInt8](text.utf8)
+    guard utf8.count > limit else { return utf8 }
+    var cut = limit
+    // Continuation bytes look like 10xxxxxx; don't end inside a character.
+    while cut > 0, utf8[cut] & 0xC0 == 0x80 {
+        cut -= 1
+    }
+    utf8 = Array(utf8[..<cut])
+    return utf8
 }

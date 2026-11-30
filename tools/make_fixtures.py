@@ -31,9 +31,15 @@ HELLO, CHALLENGE, AUTH, UNKNOWN, READY = 0x10, 0x11, 0x12, 0x13, 0x14
 COMMAND, RESULT = 0x20, 0x21
 
 # Commands
-NEXT, PREVIOUS = 0x01, 0x02
+NEXT, PREVIOUS, KEY = 0x01, 0x02, 0x03
 MOUSE_MOVE, MOUSE_BUTTON, SCROLL = 0x10, 0x11, 0x12
-PING, BYE = 0x30, 0x31
+PING, BYE, LOG = 0x30, 0x31, 0x32
+
+# Key codes for KEY
+KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_ENTER, KEY_BACKSPACE = range(6)
+
+# Info flags
+FLAG_PAIRING_OPEN, FLAG_DIAGNOSTICS = 0x01, 0x02
 
 TAG_LEN = 16
 
@@ -88,8 +94,9 @@ def fragment(message: bytes, limit: int) -> list:
     return out
 
 
-def info_value(pairing_open: bool, pc_id: bytes, name: str) -> bytes:
-    return bytes([VERSION, 0x01 if pairing_open else 0x00]) + pc_id + name_field(name)
+def info_value(pairing_open: bool, pc_id: bytes, name: str, diagnostics: bool = False) -> bytes:
+    flags = (FLAG_PAIRING_OPEN if pairing_open else 0) | (FLAG_DIAGNOSTICS if diagnostics else 0)
+    return bytes([VERSION, flags]) + pc_id + name_field(name)
 
 
 def pairing_vectors() -> dict:
@@ -177,6 +184,9 @@ def session_vectors(k_pair: bytes) -> dict:
         ("scroll", 6, SCROLL, struct.pack("<b", -3), {"steps": -3}),
         ("ping", 7, PING, b"", {}),
         ("bye", 8, BYE, b"", {}),
+        ("key", 9, KEY, bytes([KEY_ENTER]), {"key": KEY_ENTER}),
+        ("key", 10, KEY, bytes([KEY_UP]), {"key": KEY_UP}),
+        ("log", 11, LOG, "12:03:15.250 disconnected: Zeitüberschreitung (6)".encode(), {"text": "12:03:15.250 disconnected: Zeitüberschreitung (6)"}),
     ]
     results = [(1, 0), (2, 1), (7, 2)]
     return {
@@ -211,6 +221,10 @@ def main() -> None:
         "info": {
             "pairing_open": True, "pc_id": "f1f2f3f4f5f6f7f8", "name": "DESKTOP-DION",
             "value": info_value(True, bytes.fromhex("f1f2f3f4f5f6f7f8"), "DESKTOP-DION").hex(),
+        },
+        "info_diagnostics": {
+            "pairing_open": False, "diagnostics": True, "pc_id": "f1f2f3f4f5f6f7f8", "name": "DESKTOP-DION",
+            "value": info_value(False, bytes.fromhex("f1f2f3f4f5f6f7f8"), "DESKTOP-DION", diagnostics=True).hex(),
         },
         "fragments": [
             {"message": long_message.hex(), "limit": limit, "fragments": [f.hex() for f in fragment(long_message, limit)]}

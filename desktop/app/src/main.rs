@@ -7,6 +7,7 @@
 
 mod config;
 mod controller;
+mod debuglog;
 mod demo;
 mod keystore;
 mod strings;

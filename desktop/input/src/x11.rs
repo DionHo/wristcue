@@ -17,6 +17,10 @@ const XK_PRIOR: u32 = 0xff55;
 const XK_NEXT: u32 = 0xff56;
 const XK_LEFT: u32 = 0xff51;
 const XK_RIGHT: u32 = 0xff53;
+const XK_UP: u32 = 0xff52;
+const XK_DOWN: u32 = 0xff54;
+const XK_RETURN: u32 = 0xff0d;
+const XK_BACKSPACE: u32 = 0xff08;
 
 pub(crate) struct XTestInjector {
     conn: RustConnection,
@@ -42,7 +46,7 @@ impl XTestInjector {
         let mut keycodes = HashMap::new();
         for (i, syms) in mapping.keysyms.chunks(per).enumerate() {
             for &sym in syms {
-                if [XK_PRIOR, XK_NEXT, XK_LEFT, XK_RIGHT].contains(&sym) {
+                if [XK_PRIOR, XK_NEXT, XK_LEFT, XK_RIGHT, XK_UP, XK_DOWN, XK_RETURN, XK_BACKSPACE].contains(&sym) {
                     keycodes.entry(sym).or_insert(min + i as u8);
                 }
             }
@@ -71,6 +75,10 @@ impl Injector for XTestInjector {
             Key::PageUp => XK_PRIOR,
             Key::Right => XK_RIGHT,
             Key::Left => XK_LEFT,
+            Key::Up => XK_UP,
+            Key::Down => XK_DOWN,
+            Key::Enter => XK_RETURN,
+            Key::Backspace => XK_BACKSPACE,
         };
         let code = *self.keycodes.get(&sym).ok_or_else(|| InputError::Failed("the keyboard layout has no such key".into()))?;
         self.fake(KEY_PRESS_EVENT, code, 0, 0)?;

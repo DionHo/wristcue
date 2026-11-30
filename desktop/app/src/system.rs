@@ -60,6 +60,23 @@ pub fn autostart_enabled() -> bool {
     auto_launch().and_then(|l| l.is_enabled().ok()).unwrap_or(false)
 }
 
+/// Shows `file` in the file manager (selected on Windows; its folder elsewhere).
+pub fn reveal(file: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(file);
+        let _ = std::process::Command::new("explorer").raw_arg(arg).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(folder) = file.parent() {
+            let _ = std::process::Command::new("xdg-open").arg(folder).spawn();
+        }
+    }
+}
+
 /// Guards against a second copy fighting over the Bluetooth service. Hold the returned
 /// value for the life of the process.
 pub enum Instance {

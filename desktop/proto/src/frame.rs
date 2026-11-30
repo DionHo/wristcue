@@ -61,10 +61,40 @@ pub enum ButtonAction {
     Up = 2,
 }
 
+/// Keys of the watch's arrow-key mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCode {
+    Up = 0,
+    Down = 1,
+    Left = 2,
+    Right = 3,
+    Enter = 4,
+    Backspace = 5,
+}
+
+impl KeyCode {
+    pub fn from_byte(b: u8) -> Option<KeyCode> {
+        Some(match b {
+            0 => KeyCode::Up,
+            1 => KeyCode::Down,
+            2 => KeyCode::Left,
+            3 => KeyCode::Right,
+            4 => KeyCode::Enter,
+            5 => KeyCode::Backspace,
+            _ => return None,
+        })
+    }
+}
+
+/// Longest diagnostics line the watch may send, in bytes of UTF-8.
+pub const MAX_LOG: usize = 400;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Next,
     Previous,
+    /// One key of the arrow-key mode, pressed and released.
+    Key(KeyCode),
     /// Relative pointer movement in points; the PC applies speed and acceleration.
     MouseMove { dx: i16, dy: i16 },
     MouseButton { button: Button, action: ButtonAction },
@@ -72,6 +102,9 @@ pub enum Command {
     Scroll { steps: i8 },
     Ping,
     Bye,
+    /// Diagnostics lines from the watch for the PC's debug log; only sent when the PC asks
+    /// for them (info flag). Never answered.
+    Log(String),
     /// A command this version does not know; answered with `Status::Unsupported`.
     Unsupported(u8),
 }
@@ -79,28 +112,35 @@ pub enum Command {
 pub mod command {
     pub const NEXT: u8 = 0x01;
     pub const PREVIOUS: u8 = 0x02;
+    pub const KEY: u8 = 0x03;
     pub const MOUSE_MOVE: u8 = 0x10;
     pub const MOUSE_BUTTON: u8 = 0x11;
     pub const SCROLL: u8 = 0x12;
     pub const PING: u8 = 0x30;
     pub const BYE: u8 = 0x31;
+    pub const LOG: u8 = 0x32;
 }
 
 impl Command {
     pub fn encode(&self, out: &mut Vec<u8>) {
-        match *self {
+        match self {
             Command::Next => out.push(command::NEXT),
             Command::Previous => out.push(command::PREVIOUS),
-            Command::MouseMove { dx, dy } => {
+            Command::Key(key) => out.extend_from_slice(&[command::KEY, *key as u8]),
+            &Command::MouseMove { dx, dy } => {
                 out.push(command::MOUSE_MOVE);
                 out.extend_from_slice(&dx.to_le_bytes());
                 out.extend_from_slice(&dy.to_le_bytes());
             }
-            Command::MouseButton { button, action } => out.extend_from_slice(&[command::MOUSE_BUTTON, button as u8, action as u8]),
-            Command::Scroll { steps } => out.extend_from_slice(&[command::SCROLL, steps as u8]),
+            &Command::MouseButton { button, action } => out.extend_from_slice(&[command::MOUSE_BUTTON, button as u8, action as u8]),
+            &Command::Scroll { steps } => out.extend_from_slice(&[command::SCROLL, steps as u8]),
             Command::Ping => out.push(command::PING),
             Command::Bye => out.push(command::BYE),
-            Command::Unsupported(code) => out.push(code),
+            Command::Log(text) => {
+                out.push(command::LOG);
+                out.extend_from_slice(clip(text, MAX_LOG).as_bytes());
+            }
+            &Command::Unsupported(code) => out.push(code),
         }
     }
 
@@ -110,6 +150,7 @@ impl Command {
         let command = match (code, args) {
             (command::NEXT, []) => Command::Next,
             (command::PREVIOUS, []) => Command::Previous,
+            (command::KEY, [key]) => Command::Key(KeyCode::from_byte(*key)?),
             (command::MOUSE_MOVE, [a, b, c, d]) => Command::MouseMove { dx: i16::from_le_bytes([*a, *b]), dy: i16::from_le_bytes([*c, *d]) },
             (command::MOUSE_BUTTON, [button, action]) => Command::MouseButton {
                 button: match button {
@@ -127,9 +168,19 @@ impl Command {
             (command::SCROLL, [steps]) => Command::Scroll { steps: *steps as i8 },
             (command::PING, []) => Command::Ping,
             (command::BYE, []) => Command::Bye,
-            (command::NEXT | command::PREVIOUS | command::MOUSE_MOVE | command::MOUSE_BUTTON | command::SCROLL | command::PING | command::BYE, _) => {
-                return None
-            }
+            (command::LOG, text) if !text.is_empty() && text.len() <= MAX_LOG => Command::Log(String::from_utf8_lossy(text).into_owned()),
+            (
+                command::NEXT
+                | command::PREVIOUS
+                | command::KEY
+                | command::MOUSE_MOVE
+                | command::MOUSE_BUTTON
+                | command::SCROLL
+                | command::PING
+                | command::BYE
+                | command::LOG,
+                _,
+            ) => return None,
             (other, _) => Command::Unsupported(other),
         };
         Some(command)
@@ -214,6 +265,18 @@ pub enum PcFrame {
 
 fn header(kind: u8) -> Vec<u8> {
     vec![VERSION, kind]
+}
+
+/// Cuts `text` to at most `max` bytes without splitting a character.
+fn clip(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 fn push_name(out: &mut Vec<u8>, name: &str) {
@@ -382,5 +445,36 @@ impl PcFrame {
             | PcFrame::Unknown { sid } => *sid,
             PcFrame::Ready(raw) | PcFrame::Result(raw) => raw[2..6].try_into().unwrap(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_codes_round_trip() {
+        for key in [KeyCode::Up, KeyCode::Down, KeyCode::Left, KeyCode::Right, KeyCode::Enter, KeyCode::Backspace] {
+            let mut out = Vec::new();
+            Command::Key(key).encode(&mut out);
+            assert_eq!(Command::decode(&out), Some(Command::Key(key)));
+        }
+        assert_eq!(Command::decode(&[command::KEY, 6]), None);
+        assert_eq!(Command::decode(&[command::KEY]), None);
+    }
+
+    #[test]
+    fn log_lines_are_bounded() {
+        assert_eq!(Command::decode(&[command::LOG]), None, "empty");
+        let mut long = vec![command::LOG];
+        long.extend(std::iter::repeat_n(b'x', MAX_LOG + 1));
+        assert_eq!(Command::decode(&long), None, "too long");
+
+        // Encoding clips at a character boundary instead of producing a refused frame.
+        let text = "ü".repeat(MAX_LOG);
+        let mut out = Vec::new();
+        Command::Log(text).encode(&mut out);
+        assert_eq!(out.len(), 1 + MAX_LOG);
+        assert!(matches!(Command::decode(&out), Some(Command::Log(t)) if t.chars().all(|c| c == 'ü')));
     }
 }

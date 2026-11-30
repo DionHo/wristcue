@@ -17,7 +17,8 @@ that needs no admin rights and turns commands into key presses or pointer input.
 | PC targets | Windows 10 (1703+) / 11; Ubuntu 24.04 Wayland, X11 too. macOS later; the BLE and input layers are traits so a backend can be added. |
 | PC app | Rust, egui + tray-icon, one portable file (`Slidecue.exe`, `Slidecue.AppImage`); no installer, service or driver. |
 | Watch app | watchOS 26+, SwiftUI, Swift 5 mode; minimal iOS host app only so TestFlight accepts the package. |
-| Controls | Slides: big Next (tap, Double Tap, crown forward), small Back (crown backward), crown with detents (on by default). Mouse pad like a Windows touchpad: drag moves, tap clicks, tap-then-hold-and-move drags, two taps double-click, right click only by button, crown scrolls. To make up for its size: pointer acceleration computed on the watch (the PC places the pointer absolutely on Windows and X11, so the system adds none), and a RubberEdge-style edge zone where a resting finger keeps the pointer moving (`docs/RESEARCH.md`). Wrist motion (gyroscope) considered and postponed. |
+| Controls | Slides: big Next (tap, Double Tap, crown forward), small Back (crown backward), crown with detents (on by default). Mouse pad like a Windows touchpad: drag moves, tap clicks, tap-then-hold-and-move drags, two taps double-click, right click only by button, crown scrolls. To make up for its size: pointer acceleration computed on the watch (the PC places the pointer absolutely on Windows and X11, so the system adds none), and a RubberEdge-style edge zone where a resting finger keeps the pointer moving (`docs/RESEARCH.md`). Wrist motion (gyroscope) considered and postponed. Arrow keys: up, down, left, right around Enter, Backspace bottom left (Double Tap = Enter, crown = up/down). The button at the bottom right steps through slides → mouse pad → arrow keys. |
+| Diagnostics | The watch keeps its link log in a file (Computers › Diagnostics, shareable). The PC's "Debug log" setting writes `slidecue-debug.log` next to its settings (Bluetooth events with milliseconds: GATT session status with the Bluetooth error, failed notifications, gaps, commands) and sets an info flag; the watch then sends its own lines there, so one file shows both sides. |
 | Extras in v1 | Complication that launches the app. Start/End, black screen and timer later. |
 | Staying connected | App stays frontmost (also dimmed) – the owner sets "Return to Clock › Slidecue › After 1 hour" – plus an optional "mindfulness" extended runtime session (up to 1 h). |
 | Pairing | n:m: the PC lists watches, the watch lists PCs. Six-digit code shown on the watch, typed on the PC; the watch stores the pairing automatically after the PC's confirmation. |
@@ -94,13 +95,14 @@ else before relying on it.
 |---|---|
 | Welcome | "No computer paired yet", Pair computer |
 | Pairing | PCs with an open pairing window (picked automatically if only one), then the code, attempts left, result |
-| Slides | status pill (PC name, green/yellow/red), big Next, Back, mouse pad switch |
-| Mouse pad | touch area, right click, back to slides |
+| Slides | status pill (PC name, green/yellow/red), big Next, Back, mode switch (to the mouse pad) |
+| Mouse pad | touch area, right click, mode switch (to the arrow keys) |
+| Arrow keys | up, down, left, right around Enter, Backspace, mode switch (back to slides) |
 | Computers | paired PCs (switch, swipe to forget), pair another, settings (crown, keep awake), tips, diagnostics |
 
 The link exists while the app is active or inactive (wrist down, dimmed); in the background
-the app sends Bye and disconnects. Haptics: a click when the PC confirms Next/Back, a
-"retry" buzz when no result arrives within 1.5 s, "failure" when the PC reports a problem.
+the app sends Bye and disconnects. Haptics: a click when the PC confirms Next/Back or a key,
+a "retry" buzz when no result arrives within 1.5 s, "failure" when the PC reports a problem.
 
 ## PC app
 

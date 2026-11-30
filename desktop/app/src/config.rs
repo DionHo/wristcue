@@ -45,6 +45,8 @@ pub struct Config {
     pub mouse_speed: u8,
     pub autostart: bool,
     pub tray_on_close: bool,
+    /// Writes `slidecue-debug.log` next to this file and asks watches for their lines.
+    pub debug_log: bool,
     /// Wayland: restore token of the RemoteDesktop portal.
     pub portal_token: Option<String>,
     pub watches: Vec<WatchEntry>,
@@ -59,6 +61,7 @@ impl Default for Config {
             mouse_speed: 5,
             autostart: false,
             tray_on_close: true,
+            debug_log: false,
             portal_token: None,
             watches: Vec::new(),
         }

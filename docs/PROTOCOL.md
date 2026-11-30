@@ -30,7 +30,9 @@ first bytes of the long UUID, far from every assigned block), so the watch scans
 service UUIDs and only accepts a peripheral that has all three characteristics and a valid
 `info` value.
 
-**info:** `01 | flags (bit 0 = pairing open) | pc_id (8) | name_len (1) | name (≤ 40 bytes UTF-8)`.
+**info:** `01 | flags | pc_id (8) | name_len (1) | name (≤ 40 bytes UTF-8)`. Flags: bit 0 =
+pairing open, bit 1 = diagnostics (the PC keeps a debug log and wants the watch's Log
+commands). Readers ignore bits they don't know.
 
 ## Fragments
 
@@ -112,15 +114,20 @@ that starts at 1 and must rise strictly; the PC refuses replays and frames befor
 |---|---|---|
 | Next | `01` | Page Down (or Right) |
 | Previous | `02` | Page Up (or Left) |
+| Key | `03`, key (0 up, 1 down, 2 left, 3 right, 4 Enter, 5 Backspace) | that key, pressed and released (arrow-key mode) |
 | MouseMove | `10`, dx (i16), dy (i16) | relative pointer movement, scaled by the PC's speed setting |
 | MouseButton | `11`, button (0 left, 1 right), action (0 click, 1 down, 2 up) | click, or hold for dragging |
 | Scroll | `12`, steps (i8, positive = up) | wheel |
 | Ping | `30` | keep-alive, answered with a Result |
 | Bye | `31` | ends the session, no Result |
+| Log | `32`, text (1–400 bytes UTF-8) | a diagnostics line for the PC's debug log, no Result; sent only while the info flag asks for it |
 
 Result status: 0 ok, 1 blocked (Windows: elevated foreground window), 2 permission missing
 (Wayland portal), 3 input unavailable, 4 unsupported command, 5 failed. MouseMove gets a
-Result only on errors, at most once a second.
+Result only on errors, at most once a second. Key and Log were added in watch 0.3.0 / PC
+0.2.0 without a new version byte: an older PC answers Key with "unsupported" and never sets
+the diagnostics flag, so it never gets Log.
 
-Timing: the watch pings after 10 s without traffic and restarts the link after 25 s without
-a frame from the PC; the PC forgets a session after 30 s without a frame.
+Timing: the watch pings after 10 s without sending and after 10 s without hearing from the PC
+(pointer moves get no answer), and restarts the link after 25 s without a frame from the PC;
+the PC forgets a session after 30 s without a frame.

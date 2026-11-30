@@ -4710,7 +4710,7 @@ dependencies = [
 
 [[package]]
 name = "wristcue-app"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "auto-launch",
  "chrono",
@@ -4729,7 +4729,7 @@ dependencies = [
 
 [[package]]
 name = "wristcue-ble"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "bluer",
  "futures",
@@ -4739,7 +4739,7 @@ dependencies = [
 
 [[package]]
 name = "wristcue-input"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "ashpd",
  "tokio",
@@ -4749,14 +4749,14 @@ dependencies = [
 
 [[package]]
 name = "wristcue-probe"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "wristcue-ble",
 ]
 
 [[package]]
 name = "wristcue-proto"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.3",
  "hex",

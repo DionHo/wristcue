@@ -39,16 +39,8 @@ struct RemoteView: View {
                 .buttonStyle(PadButtonStyle(fill: Color.gray.opacity(0.3), foreground: .primary))
                 .accessibilityLabel("Previous slide")
 
-                Button {
-                    remote.mode = .mouse
-                } label: {
-                    Image(systemName: "cursorarrow.rays")
-                        .font(.title3)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .buttonStyle(PadButtonStyle(fill: Color.gray.opacity(0.3), foreground: .primary))
-                .frame(width: 52)
-                .accessibilityLabel("Mouse pad")
+                ModeButton()
+                    .frame(width: 52)
             }
             .frame(height: 48)
         }
@@ -81,6 +73,45 @@ struct RemoteView: View {
             ToolbarItem(placement: .topBarLeading) {
                 StatusLink()
             }
+        }
+    }
+}
+
+/// The switch at the bottom right of every mode: slides → mouse pad → arrow keys → slides.
+/// It shows where it leads, in the same place on every screen, so tapping the same spot
+/// steps through the modes.
+struct ModeButton: View {
+    @EnvironmentObject private var remote: RemoteCentral
+
+    var body: some View {
+        Button {
+            remote.cycleMode()
+        } label: {
+            Image(systemName: symbol)
+                .font(.title3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(PadButtonStyle(fill: fill, foreground: remote.mode.next == .slides ? .accentColor : .primary))
+        .accessibilityLabel(label)
+    }
+
+    private var symbol: String {
+        switch remote.mode.next {
+        case .slides: return "rectangle.on.rectangle"
+        case .mouse: return "cursorarrow.rays"
+        case .keys: return "dpad"
+        }
+    }
+
+    private var fill: Color {
+        remote.mode.next == .slides ? Color.accentColor.opacity(0.22) : Color.gray.opacity(0.3)
+    }
+
+    private var label: LocalizedStringKey {
+        switch remote.mode.next {
+        case .slides: return "Back to slides"
+        case .mouse: return "Mouse pad"
+        case .keys: return "Arrow keys"
         }
     }
 }

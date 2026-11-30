@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
     MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
-    MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT,
+    MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_BACK, VK_DOWN, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
@@ -90,12 +90,16 @@ unsafe fn is_elevated(process: HANDLE) -> Option<bool> {
     Some(elevation.TokenIsElevated != 0)
 }
 
-fn key_input(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+fn key_input(vk: VIRTUAL_KEY, extended: bool, up: bool) -> INPUT {
     // Scan codes rather than virtual keys: some apps (and remote sessions) only look at
     // scan codes. Page Up/Down and the arrows are "extended" keys; without the flag they
-    // would arrive as the numeric keypad's 9/3/4/6.
+    // would arrive as the numeric keypad's 9/3/4/6. Enter and Backspace are not: extended
+    // Enter is the keypad's Enter.
     let scan = unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16;
-    let mut flags = KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY;
+    let mut flags = KEYEVENTF_SCANCODE;
+    if extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
     if up {
         flags |= KEYEVENTF_KEYUP;
     }
@@ -115,13 +119,17 @@ fn mouse_input(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
 impl Injector for SendInputInjector {
     fn key(&mut self, key: Key) -> Result<(), InputError> {
         self.check_target()?;
-        let vk = match key {
-            Key::PageDown => VK_NEXT,
-            Key::PageUp => VK_PRIOR,
-            Key::Right => VK_RIGHT,
-            Key::Left => VK_LEFT,
+        let (vk, extended) = match key {
+            Key::PageDown => (VK_NEXT, true),
+            Key::PageUp => (VK_PRIOR, true),
+            Key::Right => (VK_RIGHT, true),
+            Key::Left => (VK_LEFT, true),
+            Key::Up => (VK_UP, true),
+            Key::Down => (VK_DOWN, true),
+            Key::Enter => (VK_RETURN, false),
+            Key::Backspace => (VK_BACK, false),
         };
-        self.send(&[key_input(vk, false), key_input(vk, true)])
+        self.send(&[key_input(vk, extended, false), key_input(vk, extended, true)])
     }
 
     fn pointer_move(&mut self, dx: i32, dy: i32) -> Result<(), InputError> {

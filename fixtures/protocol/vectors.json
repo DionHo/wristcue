@@ -7,6 +7,13 @@
     "name": "DESKTOP-DION",
     "value": "0101f1f2f3f4f5f6f7f80c4445534b544f502d44494f4e"
   },
+  "info_diagnostics": {
+    "pairing_open": false,
+    "diagnostics": true,
+    "pc_id": "f1f2f3f4f5f6f7f8",
+    "name": "DESKTOP-DION",
+    "value": "0102f1f2f3f4f5f6f7f80c4445534b544f502d44494f4e"
+  },
   "fragments": [
     {
       "message": "0106a1b2c3d4f1f2f3f4f5f6f7f80c4445534b544f502d44494f4e620e4f77afb52e4e029ee9ef27a4b0e6a6628919d9704a071caa053103fbb29f",
@@ -147,6 +154,30 @@
         "counter": 8,
         "args": {},
         "frame": "012008000000311af78ea7431498e8842c9a66884b49fd"
+      },
+      {
+        "name": "key",
+        "counter": 9,
+        "args": {
+          "key": 4
+        },
+        "frame": "01200900000003044c180ebd871c1f5eb1cfd88d6d7ac89e"
+      },
+      {
+        "name": "key",
+        "counter": 10,
+        "args": {
+          "key": 0
+        },
+        "frame": "01200a0000000300dbae0a6913eaa64fa70564d24905a47c"
+      },
+      {
+        "name": "log",
+        "counter": 11,
+        "args": {
+          "text": "12:03:15.250 disconnected: Zeitüberschreitung (6)"
+        },
+        "frame": "01200b0000003231323a30333a31352e32353020646973636f6e6e65637465643a205a656974c3bc62657273636872656974756e672028362957082cc7b725894b430e88763d85b58c"
       }
     ],
     "results": [

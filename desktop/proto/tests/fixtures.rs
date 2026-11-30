@@ -5,7 +5,7 @@
 use serde_json::Value;
 use wristcue_proto::crypto;
 use wristcue_proto::fragment::{split, Reassembler};
-use wristcue_proto::frame::{Button, ButtonAction, Command, PcFrame, Status, WatchFrame};
+use wristcue_proto::frame::{Button, ButtonAction, Command, KeyCode, PcFrame, Status, WatchFrame};
 use wristcue_proto::info::PcInfo;
 use wristcue_proto::pairing::{CodeCheck, PcPairing};
 use wristcue_proto::session::{PcSession, SessionError};
@@ -27,9 +27,14 @@ fn array<const N: usize>(v: &Value) -> [u8; N] {
 #[test]
 fn info_value() {
     let v = vectors();
-    let info = PcInfo { pairing_open: true, pc_id: array(&v["info"]["pc_id"]), name: v["info"]["name"].as_str().unwrap().into() };
+    let info = PcInfo { pairing_open: true, diagnostics: false, pc_id: array(&v["info"]["pc_id"]), name: v["info"]["name"].as_str().unwrap().into() };
     assert_eq!(info.encode(), bytes(&v["info"]["value"]));
     assert_eq!(PcInfo::decode(&bytes(&v["info"]["value"])).unwrap(), info);
+
+    let d = &v["info_diagnostics"];
+    let info = PcInfo { pairing_open: false, diagnostics: true, pc_id: array(&d["pc_id"]), name: d["name"].as_str().unwrap().into() };
+    assert_eq!(info.encode(), bytes(&d["value"]));
+    assert_eq!(PcInfo::decode(&bytes(&d["value"])).unwrap(), info);
 }
 
 #[test]
@@ -181,9 +186,13 @@ fn session_exchange() {
         Command::Scroll { steps: -3 },
         Command::Ping,
         Command::Bye,
+        Command::Key(KeyCode::Enter),
+        Command::Key(KeyCode::Up),
+        Command::Log("12:03:15.250 disconnected: Zeitüberschreitung (6)".into()),
     ];
+    assert_eq!(s["commands"].as_array().unwrap().len(), expected.len());
     for (case, command) in s["commands"].as_array().unwrap().iter().zip(expected) {
-        let frame = watch.command(command).encode();
+        let frame = watch.command(command.clone()).encode();
         assert_eq!(frame, bytes(&case["frame"]), "{}", case["name"]);
         assert_eq!(pc.open_command(&frame).unwrap(), (case["counter"].as_u64().unwrap() as u32, command));
         // The same frame again is a replay.

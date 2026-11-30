@@ -33,10 +33,13 @@ struct RootView: View {
         .onChange(of: scenePhase, initial: true) { _, newPhase in
             switch newPhase {
             case .active:
+                remote.noteScene("active")
                 remote.setAppActive(true)
             case .background:
+                remote.noteScene("background")
                 remote.setAppActive(false)
             default:
+                remote.noteScene("inactive")
                 // Inactive is the wrist-down, dimmed state: the app is still frontmost and
                 // keeps the link. It also passes through here on the way to or from the
                 // background, which must not change anything.
@@ -64,10 +67,12 @@ struct RootView: View {
                 WelcomeView()
             } else if remote.link == .unknownToComputer {
                 UnknownToComputerView()
-            } else if remote.mode == .mouse {
-                MousePadView()
             } else {
-                RemoteView()
+                switch remote.mode {
+                case .slides: RemoteView()
+                case .mouse: MousePadView()
+                case .keys: KeysView()
+                }
             }
         }
     }

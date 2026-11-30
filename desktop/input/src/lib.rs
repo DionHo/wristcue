@@ -18,15 +18,20 @@ mod sendinput;
 #[cfg(target_os = "linux")]
 mod x11;
 
-/// The keys a presentation remote sends. Presenter clickers send Page Down / Page Up,
-/// which PowerPoint, LibreOffice Impress and PDF viewers all understand; the arrows are
-/// the alternative for apps that don't (some web slide tools).
+/// The keys the watch sends. Presenter clickers send Page Down / Page Up, which
+/// PowerPoint, LibreOffice Impress and PDF viewers all understand; the arrows are the
+/// alternative for apps that don't (some web slide tools). The watch's arrow-key mode adds
+/// the other arrows, Enter and Backspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     PageDown,
     PageUp,
     Right,
     Left,
+    Up,
+    Down,
+    Enter,
+    Backspace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

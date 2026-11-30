@@ -18,6 +18,10 @@ const XK_PRIOR: i32 = 0xff55;
 const XK_NEXT: i32 = 0xff56;
 const XK_LEFT: i32 = 0xff51;
 const XK_RIGHT: i32 = 0xff53;
+const XK_UP: i32 = 0xff52;
+const XK_DOWN: i32 = 0xff54;
+const XK_RETURN: i32 = 0xff0d;
+const XK_BACKSPACE: i32 = 0xff08;
 // Button codes from linux/input-event-codes.h.
 const BTN_LEFT: i32 = 0x110;
 const BTN_RIGHT: i32 = 0x111;
@@ -141,6 +145,10 @@ impl Injector for PortalInjector {
             Key::PageUp => XK_PRIOR,
             Key::Right => XK_RIGHT,
             Key::Left => XK_LEFT,
+            Key::Up => XK_UP,
+            Key::Down => XK_DOWN,
+            Key::Enter => XK_RETURN,
+            Key::Backspace => XK_BACKSPACE,
         };
         self.call(Request::Key(sym))
     }

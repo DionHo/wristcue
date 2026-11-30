@@ -26,16 +26,8 @@ struct MousePadView: View {
                 }
                 .buttonStyle(PadButtonStyle(fill: Color.gray.opacity(0.3), foreground: .primary))
 
-                Button {
-                    remote.mode = .slides
-                } label: {
-                    Image(systemName: "rectangle.on.rectangle")
-                        .font(.title3)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .buttonStyle(PadButtonStyle(fill: Color.accentColor.opacity(0.22), foreground: .accentColor))
-                .frame(width: 52)
-                .accessibilityLabel("Back to slides")
+                ModeButton()
+                    .frame(width: 52)
             }
             .frame(height: 48)
         }

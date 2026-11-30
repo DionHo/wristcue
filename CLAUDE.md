@@ -70,10 +70,24 @@ before editing. Swift language mode 5.
 
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository).
-- Current versions: watch app 0.2.8 (TestFlight), PC app 0.1.3 (`Slidecue.exe` from the
-  Desktop workflow artifacts), probe 0.1.3. `main` = `3ede257` (fast-forwarded on the owner's
+- Current versions: watch app 0.3.0 (TestFlight), PC app 0.2.0 (`Slidecue.exe` from the
+  Desktop workflow artifacts), probe 0.2.0. `main` = `3ede257` (fast-forwarded on the owner's
   request; `main` holds no other commits). Watch 0.2.3+ and PC 0.1.3+ belong together (old
-  PC + new watch = double acceleration).
+  PC + new watch = double acceleration); the arrow keys need PC 0.2.0 (older: "too old").
+- 2026-11-30, watch 0.3.0 / PC 0.2.0 (not yet tried on hardware): the owner reported
+  frequent drops "for no apparent reason". Found and fixed one cause: the watch pinged only
+  after 10 s without *sending*, and pointer moves get no answer, so ~25 s of mouse-pad use
+  without a click ended the link as "no answer from PC"; it now also pings after 10 s
+  without *hearing* from the PC. For the rest, debug logs: the PC setting "Debug log" writes
+  `slidecue-debug.log` (config folder) with milliseconds (GATT session closed + Bluetooth
+  error, failed notifications, frame gaps, commands, sleep pauses) and sets info flag bit 1;
+  the watch then sends its own log lines (`Command::Log`, 4/s, backlog 150) into the same
+  file. The watch log is persisted (Documents/diagnostics.log, 400 lines, shareable) and now
+  records CBError codes (6 = link lost, 7 = PC closed), RSSI, ping times, scene phases and
+  timer gaps (app suspended). Next step: owner sends a log of a drop.
+- Arrow-key mode (watch 0.3.0): third mode via the bottom-right switch (slides → mouse →
+  keys), up/down/left/right around Enter, Backspace bottom left, Double Tap = Enter, crown =
+  up/down. Protocol: `Key` command `03` (fixtures updated).
 - Verified on the owner's Windows PC + watch (2026-11-29/30): pairing, slide changes, a
   link that stays up and reconnects (after the fixes below), the mouse pad with
   acceleration and edge motion. Screenshots of the watch (simulator demo mode) and of the

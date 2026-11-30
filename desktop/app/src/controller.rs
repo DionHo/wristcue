@@ -9,15 +9,16 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use wristcue_ble::{AdvertisingState, BleError, BleEvent, ClientId, InfoValue, Peripheral, ServiceSpec};
-use wristcue_input::{Backend, InputError, Injector, OpenOptions};
+use wristcue_input::{Backend, InputError, Injector, Key, OpenOptions};
 use wristcue_proto::fragment::{split, Reassembler};
 use wristcue_proto::frame::{FailReason, WatchFrame};
 use wristcue_proto::info::PcInfo;
 use wristcue_proto::pairing::{CodeCheck, PcPairing};
 use wristcue_proto::session::PcSession;
-use wristcue_proto::{uuids, Button, ButtonAction, Command, PcFrame, Status};
+use wristcue_proto::{uuids, Button, ButtonAction, Command, KeyCode, PcFrame, Status};
 
 use crate::config::{self, Config, WatchEntry};
+use crate::debuglog::DebugLog;
 use crate::keystore::KeyStore;
 use crate::strings::{tr, trf};
 
@@ -25,6 +26,11 @@ const PAIRING_WINDOW: Duration = Duration::from_secs(120);
 /// A session without any frame for this long is gone (the watch pings every 10 s).
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const LOG_LENGTH: usize = 8;
+/// A watch frame this long after the previous one is worth a line in the debug log: the
+/// watch pings every 10 s while idle.
+const NOTABLE_GAP: Duration = Duration::from_secs(12);
+/// A controller loop that comes back this late means the PC was asleep or frozen.
+const NOTABLE_PAUSE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BleState {
@@ -123,6 +129,8 @@ struct Client {
     max_payload: usize,
     state: ClientState,
     last_seen: Instant,
+    /// Pointer moves since the last debug log line about them.
+    moves: u32,
 }
 
 pub fn spawn(config: Config, shared: Arc<Mutex<UiState>>, commands: Receiver<UiCommand>, wake: Box<dyn Fn() + Send>) -> JoinHandle<()> {
@@ -146,6 +154,9 @@ pub fn spawn(config: Config, shared: Arc<Mutex<UiState>>, commands: Receiver<UiC
                 pairing_client: None,
                 remainder: (0.0, 0.0),
                 last_move_error: Instant::now() - Duration::from_secs(10),
+                debug_log: None,
+                last_loop: Instant::now(),
+                last_moves_line: Instant::now(),
             };
             controller.run(commands, events);
         })
@@ -167,6 +178,9 @@ struct Controller {
     /// Fractions of pixels left over from scaling pointer movement.
     remainder: (f64, f64),
     last_move_error: Instant,
+    debug_log: Option<DebugLog>,
+    last_loop: Instant,
+    last_moves_line: Instant,
 }
 
 impl Controller {
@@ -174,6 +188,7 @@ impl Controller {
         self.update_ui(|ui| ui.keys_in_file = false);
         let in_file = self.keys.uses_file();
         self.update_ui(|ui| ui.keys_in_file = in_file);
+        self.set_debug_log(self.config.debug_log);
         self.refresh_info();
         self.start_bluetooth();
         self.open_input();
@@ -188,6 +203,11 @@ impl Controller {
                     Err(mpsc::TryRecvError::Empty) => break,
                 }
             }
+            let pause = self.last_loop.elapsed();
+            if pause > NOTABLE_PAUSE {
+                self.trace(format!("the program was paused for {:.1} s (sleep?)", pause.as_secs_f64()));
+            }
+            self.last_loop = Instant::now();
             match events.recv_timeout(Duration::from_millis(40)) {
                 Ok(event) => self.ble_event(event),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -214,10 +234,14 @@ impl Controller {
         match Peripheral::start(spec, self.info.clone(), self.events_tx.clone()) {
             Ok(peripheral) => {
                 self.ble = Some(peripheral);
+                self.trace("Bluetooth service registered".into());
                 self.log(tr("Bluetooth ready"));
             }
             // The banner explains it; the activity log is for what the watch does.
-            Err(e) => self.update_ui(|ui| ui.ble = BleState::Error(e)),
+            Err(e) => {
+                self.trace(format!("Bluetooth did not start: {e}"));
+                self.update_ui(|ui| ui.ble = BleState::Error(e));
+            }
         }
     }
 
@@ -232,9 +256,11 @@ impl Controller {
                     self.save_config();
                 }
                 self.injector = Some(opened.injector);
+                self.trace(format!("input: {backend}"));
                 self.update_ui(|ui| ui.input = InputState::Ready(backend));
             }
             Err(e) => {
+                self.trace(format!("input not available: {e}"));
                 if e == InputError::PermissionMissing {
                     // The old token no longer works; the next attempt asks again.
                     self.config.portal_token = None;
@@ -246,8 +272,30 @@ impl Controller {
     }
 
     fn refresh_info(&self) {
-        let info = PcInfo { pairing_open: self.pairing_until.is_some(), pc_id: self.config.pc_id_bytes(), name: self.config.pc_name.clone() };
+        let info = PcInfo {
+            pairing_open: self.pairing_until.is_some(),
+            diagnostics: self.debug_log.is_some(),
+            pc_id: self.config.pc_id_bytes(),
+            name: self.config.pc_name.clone(),
+        };
         self.info.set(info.encode());
+    }
+
+    /// Opens or closes the debug log file. Watches pick up the change (and start or stop
+    /// sending their lines) with their next connection, when they read the info again.
+    fn set_debug_log(&mut self, on: bool) {
+        if on == self.debug_log.is_some() {
+            return;
+        }
+        if on {
+            self.debug_log = DebugLog::open();
+            if self.debug_log.is_none() {
+                self.log(tr("Could not open the debug log file"));
+            }
+        } else if let Some(log) = self.debug_log.as_mut() {
+            log.write("pc", "debug log off");
+            self.debug_log = None;
+        }
     }
 
     // MARK: UI commands
@@ -290,8 +338,13 @@ impl Controller {
                 self.config.mouse_speed = new.mouse_speed.clamp(1, 10);
                 self.config.autostart = new.autostart;
                 self.config.tray_on_close = new.tray_on_close;
+                let debug_changed = new.debug_log != self.config.debug_log;
+                self.config.debug_log = new.debug_log;
                 self.save_config();
-                if name_changed {
+                if debug_changed {
+                    self.set_debug_log(new.debug_log);
+                }
+                if name_changed || debug_changed {
                     self.refresh_info();
                 }
             }
@@ -363,12 +416,14 @@ impl Controller {
                 self.update_ui(|ui| ui.ble = BleState::Ready);
             }
             BleEvent::Advertising(AdvertisingState::Aborted(reason)) => {
+                self.trace(format!("advertising given up for now: {reason}"));
                 self.update_ui(|ui| ui.ble = BleState::Aborted(reason));
             }
             BleEvent::Advertising(AdvertisingState::Stopped) => {}
             BleEvent::Subscribed { client } => self.debug(format!("subscribed: {}", short_id(client.as_deref()))),
             BleEvent::Unsubscribed { client: Some(client) } => {
-                self.debug(format!("unsubscribed: {}", short_id(Some(&client))));
+                let silent = self.clients.get(&client).map(|c| format!(", last frame {:.1} s ago", c.last_seen.elapsed().as_secs_f64()));
+                self.debug(format!("unsubscribed: {}{}", short_id(Some(&client)), silent.unwrap_or_default()));
                 if self.pairing_client.as_ref() == Some(&client) && self.pairing_until.is_some() {
                     self.close_pairing(Some(PairingStage::Failed(PairingFailure::ConnectionLost)));
                 }
@@ -379,16 +434,31 @@ impl Controller {
             BleEvent::Error(BleError::AdvertisingDisabled) => {
                 self.update_ui(|ui| ui.ble = BleState::Error(BleError::AdvertisingDisabled));
             }
-            BleEvent::Error(e) => self.log(&format!("Bluetooth: {e}")),
+            BleEvent::Error(e) => {
+                self.trace(format!("error: {e}"));
+                self.log(&format!("Bluetooth: {e}"));
+            }
             BleEvent::Log(text) => self.debug(text),
             BleEvent::Write { client, data, mtu } => {
-                let entry = self.clients.entry(client.clone()).or_insert_with(|| Client {
-                    reassembler: Reassembler::default(),
-                    max_payload: mtu.map(|m| m.saturating_sub(3) as usize).unwrap_or(20).max(20),
-                    state: ClientState::Idle,
-                    last_seen: Instant::now(),
+                let mut first = false;
+                let entry = self.clients.entry(client.clone()).or_insert_with(|| {
+                    first = true;
+                    Client {
+                        reassembler: Reassembler::default(),
+                        max_payload: mtu.map(|m| m.saturating_sub(3) as usize).unwrap_or(20).max(20),
+                        state: ClientState::Idle,
+                        last_seen: Instant::now(),
+                        moves: 0,
+                    }
                 });
+                let gap = entry.last_seen.elapsed();
                 entry.last_seen = Instant::now();
+                if first {
+                    self.trace(format!("{}: first write (ATT MTU {})", short_id(Some(&client)), mtu.map(|m| m.to_string()).unwrap_or("?".into())));
+                } else if gap > NOTABLE_GAP {
+                    self.trace(format!("{}: {:.1} s since its previous frame", short_id(Some(&client)), gap.as_secs_f64()));
+                }
+                let Some(entry) = self.clients.get_mut(&client) else { return };
                 match entry.reassembler.push(&data) {
                     Ok(Some(message)) => self.frame(&client, &message),
                     Ok(None) => {}
@@ -402,10 +472,14 @@ impl Controller {
         let frame = match WatchFrame::decode(message) {
             Ok(frame) => frame,
             Err(e) => {
+                self.trace(format!("{}: unreadable frame: {e}", short_id(Some(client_id))));
                 self.log(&format!("unreadable frame: {e}"));
                 return;
             }
         };
+        if !matches!(frame, WatchFrame::Command(_)) {
+            self.trace(format!("{}: {}", short_id(Some(client_id)), frame_name(&frame)));
+        }
         match frame {
             WatchFrame::PairHello { sid, watch_id, max_payload, name } => {
                 self.set_max_payload(client_id, max_payload);
@@ -473,6 +547,7 @@ impl Controller {
                 let known = self.config.watches.iter().any(|w| w.id == id);
                 let key = if known { self.keys.get(&id) } else { None };
                 let Some(key) = key else {
+                    self.debug(format!("hello from an unknown watch {id}"));
                     self.log(tr("A watch this PC doesn't know tried to connect"));
                     self.reply(client_id, &PcSession::unknown(sid));
                     return;
@@ -498,15 +573,40 @@ impl Controller {
                         }
                         self.publish_connected();
                     }
-                    Err(e) => self.log(&format!("authentication refused: {e:?}")),
+                    Err(e) => {
+                        self.debug(format!("authentication refused: {e:?}"));
+                        self.log(&format!("authentication refused: {e:?}"));
+                    }
                 }
             }
             WatchFrame::Command(raw) => {
                 let Some(Client { state: ClientState::Session(session), .. }) = self.clients.get_mut(client_id) else { return };
                 match session.open_command(&raw) {
+                    Ok((_, Command::Log(text))) => {
+                        // Diagnostics from the watch; it never waits for an answer.
+                        if let Some(log) = self.debug_log.as_mut() {
+                            log.write("watch", &text);
+                        }
+                    }
+                    Ok((counter, Command::MouseMove { dx, dy })) => {
+                        if let Some(client) = self.clients.get_mut(client_id) {
+                            client.moves += 1;
+                        }
+                        if let Some(status) = self.execute(Command::MouseMove { dx, dy }) {
+                            self.trace(format!("{}: #{counter} pointer move: {status:?}", short_id(Some(client_id))));
+                            self.answer(client_id, counter, status);
+                        }
+                    }
                     Ok((counter, command)) => {
+                        let is_bye = command == Command::Bye;
+                        let name = format!("{command:?}");
                         let status = self.execute(command);
-                        if command == Command::Bye {
+                        self.trace(format!(
+                            "{}: #{counter} {name}{}",
+                            short_id(Some(client_id)),
+                            status.map(|s| format!(" → {s:?}")).unwrap_or_default()
+                        ));
+                        if is_bye {
                             self.debug("the watch said bye".into());
                             if let Some(client) = self.clients.get_mut(client_id) {
                                 client.state = ClientState::Idle;
@@ -515,17 +615,25 @@ impl Controller {
                             return;
                         }
                         if let Some(status) = status {
-                            let frame = match self.clients.get(client_id) {
-                                Some(Client { state: ClientState::Session(session), .. }) => session.result(counter, status),
-                                _ => return,
-                            };
-                            self.reply(client_id, &frame);
+                            self.answer(client_id, counter, status);
                         }
                     }
-                    Err(e) => self.log(&format!("command refused: {e:?}")),
+                    Err(e) => {
+                        self.trace(format!("{}: command refused: {e:?}", short_id(Some(client_id))));
+                        self.log(&format!("command refused: {e:?}"));
+                    }
                 }
             }
         }
+    }
+
+    /// Sends the result of a command.
+    fn answer(&self, client_id: &ClientId, counter: u32, status: Status) {
+        let frame = match self.clients.get(client_id) {
+            Some(Client { state: ClientState::Session(session), .. }) => session.result(counter, status),
+            _ => return,
+        };
+        self.reply(client_id, &frame);
     }
 
     fn set_max_payload(&mut self, client_id: &ClientId, max_payload: u16) {
@@ -540,12 +648,21 @@ impl Controller {
         let Some(injector) = self.injector.as_mut() else {
             return match command {
                 Command::Ping | Command::Bye => Some(Status::Ok),
+                Command::Log(_) => None,
                 _ => Some(Status::InputUnavailable),
             };
         };
         let result = match command {
             Command::Next => injector.key(scheme.next()),
             Command::Previous => injector.key(scheme.previous()),
+            Command::Key(key) => injector.key(match key {
+                KeyCode::Up => Key::Up,
+                KeyCode::Down => Key::Down,
+                KeyCode::Left => Key::Left,
+                KeyCode::Right => Key::Right,
+                KeyCode::Enter => Key::Enter,
+                KeyCode::Backspace => Key::Backspace,
+            }),
             Command::MouseMove { dx, dy } => {
                 // 5 = as sent; 1 = a fifth, 10 = double.
                 let factor = self.config.mouse_speed as f64 / 5.0;
@@ -567,6 +684,7 @@ impl Controller {
             ),
             Command::Scroll { steps } => injector.scroll(steps as i32),
             Command::Ping | Command::Bye => Ok(()),
+            Command::Log(_) => return None,
             Command::Unsupported(_) => return Some(Status::Unsupported),
         };
         match (&command, &result) {
@@ -624,10 +742,20 @@ impl Controller {
                 self.close_pairing(Some(PairingStage::Failed(PairingFailure::Timeout)));
             }
         }
-        let before = self.clients.len();
-        self.clients.retain(|_, c| c.last_seen.elapsed() < CLIENT_TIMEOUT);
-        if self.clients.len() != before {
-            self.debug("a watch went silent; dropped".into());
+        if self.debug_log.is_some() && self.last_moves_line.elapsed() > Duration::from_secs(5) {
+            self.last_moves_line = Instant::now();
+            let counts: Vec<(ClientId, u32)> =
+                self.clients.iter_mut().filter(|(_, c)| c.moves > 0).map(|(id, c)| (id.clone(), std::mem::take(&mut c.moves))).collect();
+            for (id, moves) in counts {
+                self.trace(format!("{}: {moves} pointer moves", short_id(Some(&id))));
+            }
+        }
+        let silent: Vec<ClientId> = self.clients.iter().filter(|(_, c)| c.last_seen.elapsed() >= CLIENT_TIMEOUT).map(|(id, _)| id.clone()).collect();
+        if !silent.is_empty() {
+            for id in &silent {
+                self.clients.remove(id);
+                self.debug(format!("{}: no frame for {} s; session dropped", short_id(Some(id)), CLIENT_TIMEOUT.as_secs()));
+            }
             self.publish_connected();
         }
     }
@@ -653,8 +781,16 @@ impl Controller {
         self.update_ui(|ui| ui.config = config);
     }
 
-    /// A line for "Copy details", not for the activity list.
-    fn debug(&self, text: String) {
+    /// A line for the debug log file only.
+    fn trace(&mut self, text: String) {
+        if let Some(log) = self.debug_log.as_mut() {
+            log.write("pc", &text);
+        }
+    }
+
+    /// A line for "Copy details" and the debug log, not for the activity list.
+    fn debug(&mut self, text: String) {
+        self.trace(text.clone());
         let line = format!("{} {text}", clock());
         self.update_ui(|ui| {
             ui.debug.push_back(line);
@@ -681,13 +817,25 @@ impl Controller {
     }
 }
 
-/// Local wall-clock time for the activity log.
+/// What a frame from the watch is, for the debug log (commands are logged once opened).
+fn frame_name(frame: &WatchFrame) -> &'static str {
+    match frame {
+        WatchFrame::PairHello { .. } => "pair hello",
+        WatchFrame::PairKey { .. } => "pair key",
+        WatchFrame::PairDone { .. } => "pair done",
+        WatchFrame::Hello { .. } => "hello",
+        WatchFrame::Auth { .. } => "auth",
+        WatchFrame::Command(_) => "command",
+    }
+}
+
 /// The end of a WinRT device id ("BluetoothLE#BluetoothLE<adapter>-<peer>"): the peer's
 /// address, enough to tell connections apart in the details.
 fn short_id(client: Option<&str>) -> String {
     client.map(|c| c.rsplit(['-', '#']).next().unwrap_or(c).to_owned()).unwrap_or_else(|| "?".into())
 }
 
+/// Local wall-clock time for the activity log.
 fn clock() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }

@@ -83,6 +83,13 @@ const GERMAN: &[(&str, &str)] = &[
     ("Start with Windows", "Mit Windows starten"),
     ("Start at login", "Beim Anmelden starten"),
     ("Keep running in the tray when closed", "Beim Schließen im Tray weiterlaufen"),
+    ("Debug log", "Debug-Protokoll"),
+    ("Show file", "Datei zeigen"),
+    (
+        "Records every Bluetooth event with the time, to find out why a link drops. The watch adds its own lines from its next connection.",
+        "Schreibt jedes Bluetooth-Ereignis mit Uhrzeit mit, um Verbindungsabbrüche zu finden. Die Watch ergänzt ab ihrer nächsten Verbindung eigene Zeilen.",
+    ),
+    ("Could not open the debug log file", "Die Debug-Protokolldatei ließ sich nicht öffnen"),
     ("This Bluetooth adapter does not support the peripheral role.", "Dieser Bluetooth-Adapter unterstützt keine Peripheral-Rolle."),
     (
         "Windows reports that the adapter cannot advertise as a Bluetooth LE peripheral. A USB Bluetooth 5 adapter can help; restart Slidecue afterwards.",

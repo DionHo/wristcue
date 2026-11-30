@@ -512,6 +512,19 @@ impl SlidecueApp {
                 }
             }
             ui.checkbox(&mut draft.tray_on_close, tr("Keep running in the tray when closed"));
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut draft.debug_log, tr("Debug log"));
+                if draft.debug_log && ui.small_button(tr("Show file")).clicked() {
+                    system::reveal(&crate::debuglog::DebugLog::path());
+                }
+            });
+            if draft.debug_log {
+                ui.label(
+                    RichText::new(tr("Records every Bluetooth event with the time, to find out why a link drops. The watch adds its own lines from its next connection."))
+                        .small()
+                        .weak(),
+                );
+            }
         });
         if *draft != before {
             let update = draft.clone();

@@ -17,7 +17,7 @@ pub mod session;
 #[cfg(feature = "watch-side")]
 pub mod watch;
 
-pub use frame::{Button, ButtonAction, Command, PcFrame, Status, WatchFrame};
+pub use frame::{Button, ButtonAction, Command, KeyCode, PcFrame, Status, WatchFrame};
 
 /// First byte of every frame and of the info value.
 pub const VERSION: u8 = 1;

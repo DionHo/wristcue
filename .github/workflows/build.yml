@@ -200,6 +200,7 @@ jobs:
             shoot "$udid" "$label-5-empty-de" -SlidecueDemo empty -AppleLanguages "(de)"
             shoot "$udid" "$label-6-searching" -SlidecueDemo searching
             shoot "$udid" "$label-7-warning-de" -SlidecueDemo warning -AppleLanguages "(de)"
+            shoot "$udid" "$label-8-keys" -SlidecueDemo keys
             xcrun simctl shutdown "$udid"
           done
           ls -la "$OUT"

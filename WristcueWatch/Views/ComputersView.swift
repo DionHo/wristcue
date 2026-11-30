@@ -49,7 +49,14 @@ struct ComputersView: View {
             }
 
             Section("Settings") {
-                Toggle("Crown: next/back", isOn: $crownEnabled)
+                Toggle(isOn: $crownEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Crown: next/back")
+                        Text("Up/down with the arrow keys")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Toggle(isOn: $keepAwake) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Keep awake")
@@ -110,6 +117,10 @@ struct TipsView: View {
                     .font(.headline)
                 Text("Quick swipes carry the pointer further than slow ones. Move your finger to the edge and hold it there: the pointer keeps going, faster the further out you hold it.")
                     .font(.footnote)
+                Text("Arrow keys")
+                    .font(.headline)
+                Text("The button at the bottom right steps through slides, mouse pad and arrow keys. With the arrow keys, Double Tap presses Enter and the crown sends up and down.")
+                    .font(.footnote)
             }
             .padding(.horizontal, 4)
         }
@@ -121,13 +132,22 @@ struct DiagnosticsView: View {
     @ObservedObject var log: DiagnosticsLog
 
     var body: some View {
-        List(log.entries.reversed()) { entry in
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.time, format: .dateTime.hour().minute().second())
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text(verbatim: entry.text)
-                    .font(.footnote)
+        List {
+            Section {
+                ShareLink(item: log.text) {
+                    Label("Share log", systemImage: "square.and.arrow.up")
+                }
+            } footer: {
+                Text("While the debug log is on in Slidecue on the computer, these lines go there too.")
+            }
+            ForEach(log.entries.reversed()) { entry in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.time, format: .dateTime.day().month().hour().minute().second())
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(verbatim: entry.text)
+                        .font(.footnote)
+                }
             }
         }
         .navigationTitle("Diagnostics")

@@ -183,3 +183,23 @@ dort beim Anmelden „Ubuntu on Xorg“ wählen.
 | „Portal-Freigabe fehlt …“ | *Freigabe anfragen* klicken und im Dialog erlauben. |
 | Uhr: „Der PC kennt diese Uhr nicht mehr.“ | Am PC entkoppelt; neu koppeln. |
 | Uhr brummt länger nach *Weiter* | Der PC hat nicht geantwortet; Uhr zeigt unter PCs › Diagnose, was passiert ist (Screenshot hilft). |
+| Uhr: „Das PC-Programm ist für diesen Befehl zu alt“ bei den Pfeiltasten | PC-Programm 0.2.0 oder neuer nehmen. |
+
+### Verbindungsabbrüche aufzeichnen (Debug-Protokoll)
+
+1. Im PC-Programm unter Einstellungen **Debug-Protokoll** anhaken. Es schreibt
+   `slidecue-debug.log` in `%APPDATA%\Slidecue` (Ubuntu: `~/.config/slidecue`); *Datei zeigen*
+   öffnet den Ordner.
+2. Die App auf der Uhr einmal schließen und wieder öffnen (oder warten, bis sie sich neu
+   verbindet): Ab der nächsten Verbindung schickt die Uhr ihre eigenen Zeilen mit, auch die
+   aus der Zeit, in der die Verbindung weg war. Im Protokoll stehen sie als `watch`.
+3. Normal benutzen, bis es abbricht. Ungefähre Uhrzeit merken.
+4. Die Datei schicken (oder die Zeilen um die Uhrzeit herum).
+
+Ohne PC geht es auch: Uhr › PCs › Diagnose › *Protokoll teilen* (z. B. per Mail an dich).
+
+Was die Zeilen sagen: `CBError 6` / „link lost: supervision timeout“ heißt, die Funkverbindung
+ist abgerissen (Abstand, Körper dazwischen, WLAN-Störungen auf 2,4 GHz). `CBError 7` / „the PC
+closed the connection“ heißt, Windows hat getrennt. „timer paused … (app suspended?)“ heißt,
+watchOS hat die App angehalten. „no answer from PC“ heißt, der PC hat 25 s lang nicht
+geantwortet.

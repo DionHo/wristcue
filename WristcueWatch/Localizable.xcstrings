@@ -21,6 +21,16 @@
         }
       }
     },
+    "Arrow keys": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pfeiltasten"
+          }
+        }
+      }
+    },
     "Back": {
       "localizations": {
         "de": {
@@ -37,6 +47,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zurück zu den Folien"
+          }
+        }
+      }
+    },
+    "Backspace": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rücktaste"
           }
         }
       }
@@ -171,6 +191,16 @@
         }
       }
     },
+    "Down": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runter"
+          }
+        }
+      }
+    },
     "Drag moves · tap clicks": {
       "localizations": {
         "de": {
@@ -187,6 +217,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Während des Vortrags"
+          }
+        }
+      }
+    },
+    "Enter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eingabe"
           }
         }
       }
@@ -227,6 +267,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zuletzt %@"
+          }
+        }
+      }
+    },
+    "Left": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Links"
           }
         }
       }
@@ -441,6 +491,16 @@
         }
       }
     },
+    "Right": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rechts"
+          }
+        }
+      }
+    },
     "Right click": {
       "localizations": {
         "de": {
@@ -481,6 +541,16 @@
         }
       }
     },
+    "Share log": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protokoll teilen"
+          }
+        }
+      }
+    },
     "Slidecue": {
       "shouldTranslate": false
     },
@@ -500,6 +570,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zielfenster läuft als Administrator – Tasten werden blockiert"
+          }
+        }
+      }
+    },
+    "The button at the bottom right steps through slides, mouse pad and arrow keys. With the arrow keys, Double Tap presses Enter and the crown sends up and down.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Taste unten rechts wechselt zwischen Folien, Mauspad und Pfeiltasten. Bei den Pfeiltasten drückt Double Tap die Eingabetaste, die Krone sendet hoch und runter."
           }
         }
       }
@@ -654,12 +734,42 @@
         }
       }
     },
+    "Up": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoch"
+          }
+        }
+      }
+    },
+    "Up/down with the arrow keys": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoch/runter bei den Pfeiltasten"
+          }
+        }
+      }
+    },
     "Waiting for the computer …": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Wartet auf den PC …"
+          }
+        }
+      }
+    },
+    "While the debug log is on in Slidecue on the computer, these lines go there too.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solange in Slidecue am PC das Debug-Protokoll an ist, gehen diese Zeilen auch dorthin."
           }
         }
       }

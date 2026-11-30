@@ -30,6 +30,17 @@ final class FixtureTests: XCTestCase {
         let expected = PCInfo(pairingOpen: true, pcID: hex(info["pc_id"]), name: info["name"] as? String ?? "")
         XCTAssertEqual(expected.encoded, hex(info["value"]))
         XCTAssertEqual(try PCInfo.decode(hex(info["value"])), expected)
+
+        let diagnostics = dict(vectors["info_diagnostics"])
+        let flagged = PCInfo(pairingOpen: false, diagnostics: true, pcID: hex(diagnostics["pc_id"]), name: diagnostics["name"] as? String ?? "")
+        XCTAssertEqual(flagged.encoded, hex(diagnostics["value"]))
+        XCTAssertEqual(try PCInfo.decode(hex(diagnostics["value"])), flagged)
+    }
+
+    func testLogLinesAreClipped() {
+        let long = Command.log(String(repeating: "ü", count: Command.maxLogLength))
+        XCTAssertEqual(long.encoded.count, 1 + Command.maxLogLength)
+        XCTAssertEqual(Command.key(.backspace).encoded, Data([0x03, 0x05]))
     }
 
     func testFragments() throws {
@@ -131,7 +142,8 @@ final class FixtureTests: XCTestCase {
 
         let commands: [Command] = [
             .next, .previous, .mouseMove(dx: -12, dy: 340), .mouseButton(.left, .down), .mouseButton(.right, .click),
-            .scroll(-3), .ping, .bye,
+            .scroll(-3), .ping, .bye, .key(.enter), .key(.up),
+            .log("12:03:15.250 disconnected: Zeitüberschreitung (6)"),
         ]
         let expected = (session["commands"] as? [[String: Any]] ?? []).map { hex($0["frame"]) }
         XCTAssertEqual(expected.count, commands.count)

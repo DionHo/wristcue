@@ -48,6 +48,17 @@ enum PairingPhase: Equatable {
 enum RemoteMode {
     case slides
     case mouse
+    /// Arrow keys around Enter, and Backspace.
+    case keys
+
+    /// The mode the switch at the bottom right leads to.
+    var next: RemoteMode {
+        switch self {
+        case .slides: return .mouse
+        case .mouse: return .keys
+        case .keys: return .slides
+        }
+    }
 }
 
 /// A PC seen while pairing whose pairing window is open.
@@ -82,7 +93,7 @@ final class RemoteCentral: NSObject, ObservableObject {
     @Published private(set) var warning: ComputerWarning?
     @Published var mode: RemoteMode = .slides
 
-    let diagnostics = DiagnosticsLog()
+    let diagnostics: DiagnosticsLog
 
     // MARK: Private state
 
@@ -97,6 +108,11 @@ final class RemoteCentral: NSObject, ObservableObject {
         /// CoreBluetooth reports each peripheral once per scan, so a PC that failed to
         /// connect or was skipped only shows up again in a fresh scan.
         static let scanRestart: TimeInterval = 10
+        /// The 1 s housekeeping timer coming back this late means the app was suspended.
+        static let notableTimerGap: TimeInterval = 3
+        /// Diagnostics lines sent to the PC per second, and the most sent after a reconnect.
+        static let logLinesPerTick = 4
+        static let logBacklog = 150
     }
 
     private enum GATT {
@@ -150,6 +166,14 @@ final class RemoteCentral: NSObject, ObservableObject {
     private var lastSent = Date.distantPast
     private var lastReceived = Date.distantPast
     private var scanStarted = Date.distantPast
+    private var lastPing = Date.distantPast
+    private var lastTick = Date()
+    private var lastScene = ""
+    /// The PC of the current session keeps a debug log and wants our lines.
+    private var diagnosticsWanted = false
+    /// The last diagnostics entry sent to the PC.
+    private var uploadedThrough = 0
+    private var lastRSSI: Int?
     private var consecutiveFailures = 0
     private var reconnectScheduled = false
     /// Commands waiting for their result, for haptic confirmation and dead-link detection.
@@ -169,14 +193,20 @@ final class RemoteCentral: NSObject, ObservableObject {
     // MARK: Lifecycle
 
     override init() {
+        let scenario = UserDefaults.standard.string(forKey: "SlidecueDemo")
+        diagnostics = DiagnosticsLog(persistent: scenario == nil)
         super.init()
         computers = store.load()
         current = computers.first
-        if let scenario = UserDefaults.standard.string(forKey: "SlidecueDemo") {
+        if let scenario {
             demo = scenario
             startDemo(scenario)
             return
         }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let device = WKInterfaceDevice.current()
+        diagnostics.add("app started: Slidecue \(version) (\(build)), watchOS \(device.systemVersion)")
         central = CBCentralManager(delegate: self, queue: nil)
         housekeeping = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.tick()
@@ -195,6 +225,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         guard demo == nil else { return }
         if active {
             diagnostics.add("on screen")
+            lastTick = Date()
             consecutiveFailures = 0
             resume()
         } else {
@@ -242,9 +273,34 @@ final class RemoteCentral: NSObject, ObservableObject {
 
     private func setLink(_ phase: LinkPhase) {
         if link != phase {
+            let held = Date().timeIntervalSince(phaseSince)
+            // Only the steps that matter for a dropped link, not every scan.
+            if link == .ready || phase == .ready || phase == .idle {
+                diagnostics.add("link \(link) → \(phase) after \(Self.seconds(held))")
+            }
             link = phase
             phaseSince = Date()
         }
+    }
+
+    /// The scene phase as SwiftUI reports it, for the log: the wrist going down or the screen
+    /// being covered shows up as "inactive".
+    func noteScene(_ phase: String) {
+        guard phase != lastScene, demo == nil else { return }
+        lastScene = phase
+        if phase == "inactive" {
+            diagnostics.add("scene inactive (wrist down or screen covered); keep-awake session \(runtime.isRunning ? "running" : "not running")")
+        } else {
+            diagnostics.add("scene \(phase)")
+        }
+    }
+
+    private static func seconds(_ interval: TimeInterval) -> String {
+        interval < 10 ? String(format: "%.1f s", interval) : "\(Int(interval.rounded())) s"
+    }
+
+    private static func ago(_ date: Date) -> String {
+        date == .distantPast ? "never" : "\(seconds(Date().timeIntervalSince(date))) ago"
     }
 
     // MARK: Actions from the UI
@@ -307,6 +363,14 @@ final class RemoteCentral: NSObject, ObservableObject {
 
     func previous() {
         send(.previous)
+    }
+
+    func key(_ key: KeyCode) {
+        send(.key(key))
+    }
+
+    func cycleMode() {
+        mode = mode.next
     }
 
     func click(_ button: MouseButton = .left) {
@@ -381,13 +445,13 @@ final class RemoteCentral: NSObject, ObservableObject {
 
     private func send(_ command: Command) {
         if demo != nil {
-            if command == .next || command == .previous {
+            if command.isFelt {
                 WKInterfaceDevice.current().play(.click)
             }
             return
         }
         guard let session, session.isAuthenticated, link == .ready, let frame = try? session.commandFrame(command) else {
-            if command == .next || command == .previous {
+            if command.isFelt {
                 WKInterfaceDevice.current().play(.failure)
             }
             return
@@ -398,6 +462,24 @@ final class RemoteCentral: NSObject, ObservableObject {
         write(frame)
         if command != .ping, command != .bye, keepAwakeEnabled, appIsActive {
             runtime.keepAlive()
+        }
+    }
+
+    private func ping() {
+        lastPing = Date()
+        // Signal strength for the log; read from the radio, nothing goes over the air.
+        active?.peripheral.readRSSI()
+        send(.ping)
+    }
+
+    /// Sends diagnostics lines the PC has not had yet, a few per second, so they never crowd
+    /// out commands. Not answered and not counted as pending.
+    private func uploadDiagnostics() {
+        guard diagnosticsWanted, let session, link == .ready else { return }
+        for entry in diagnostics.entries(after: uploadedThrough, limit: Timing.logBacklog).prefix(Timing.logLinesPerTick) {
+            guard let frame = try? session.commandFrame(.log(entry.line)) else { return }
+            write(frame)
+            uploadedThrough = entry.id
         }
     }
 
@@ -424,6 +506,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         links.removeAll()
         active = nil
         session = nil
+        diagnosticsWanted = false
         watchPairing = nil
         pairingTarget = nil
         pending.removeAll()
@@ -461,7 +544,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         let sid = randomBytes(4)
         session = WatchSession(sid: sid, watchID: store.watchID, pcID: computer.pcID, pairingKey: key)
         setLink(.authenticating)
-        diagnostics.add("authenticating with \(computer.name), MTU payload \(link.writeLimit)")
+        diagnostics.add("authenticating with \(computer.name), write limit \(link.writeLimit) bytes")
         if tx.isNotifying {
             sendHello(on: link)
         } else {
@@ -569,7 +652,11 @@ final class RemoteCentral: NSObject, ObservableObject {
             }
             consecutiveFailures = 0
             setLink(.ready)
-            diagnostics.add("ready")
+            lastPing = Date()
+            diagnosticsWanted = link.info?.diagnostics == true
+            if diagnosticsWanted {
+                diagnostics.add("the PC keeps a debug log; sending these lines there")
+            }
             WKInterfaceDevice.current().play(.success)
             if keepAwakeEnabled, appIsActive {
                 runtime.keepAlive()
@@ -583,8 +670,16 @@ final class RemoteCentral: NSObject, ObservableObject {
             let counter = opened.counter
             let status = opened.status
             let entry = pending.removeValue(forKey: counter)
+            if let entry, entry.command == .ping {
+                let elapsed = Date().timeIntervalSince(entry.sent)
+                // Every ping while the PC logs; otherwise only slow ones.
+                if diagnosticsWanted || elapsed > 0.5 {
+                    let rssi = lastRSSI.map { ", RSSI \($0) dBm" } ?? ""
+                    diagnostics.add("ping answered after \(Int(elapsed * 1000)) ms\(rssi)")
+                }
+            }
             if status == .ok {
-                if entry?.command == .next || entry?.command == .previous {
+                if entry?.command.isFelt == true {
                     WKInterfaceDevice.current().play(.click)
                 }
             } else {
@@ -677,8 +772,13 @@ final class RemoteCentral: NSObject, ObservableObject {
     // MARK: Watchdog
 
     private func tick() {
-        guard isPoweredOn, appIsActive else { return }
         let now = Date()
+        let gap = now.timeIntervalSince(lastTick)
+        lastTick = now
+        guard isPoweredOn, appIsActive else { return }
+        if gap > Timing.notableTimerGap {
+            diagnostics.add("timer paused for \(Self.seconds(gap)) (app suspended?), link \(link), last frame from PC \(Self.ago(lastReceived))")
+        }
 
         if let pairing {
             switch pairing {
@@ -698,21 +798,29 @@ final class RemoteCentral: NSObject, ObservableObject {
                 restart("setup took too long")
             }
         case .ready:
-            if now.timeIntervalSince(lastReceived) > Timing.deadLinkTimeout {
-                restart("no answer from PC")
+            let silence = now.timeIntervalSince(lastReceived)
+            if silence > Timing.deadLinkTimeout {
+                restart("no answer from PC for \(Self.seconds(silence)), last ping \(Self.ago(lastPing)), last write \(Self.ago(lastSent))")
                 return
             }
-            if now.timeIntervalSince(lastSent) > Timing.keepAliveInterval {
-                send(.ping)
+            // Ping when nothing went out for a while (the PC drops silent sessions), and when
+            // nothing came back for a while: pointer moves get no answer, so a mouse pad in
+            // steady use never heard from the PC and ended the link as dead after 25 s.
+            if now.timeIntervalSince(lastSent) > Timing.keepAliveInterval
+                || (silence > Timing.keepAliveInterval && now.timeIntervalSince(lastPing) > Timing.keepAliveInterval) {
+                ping()
             }
-            // A next/previous without a result: tell the presenter by touch.
+            // A felt command without a result: tell the presenter by touch.
             for (counter, entry) in pending where now.timeIntervalSince(entry.sent) > Timing.resultTimeout {
                 pending[counter] = nil
-                if entry.command == .next || entry.command == .previous {
+                if entry.command.isFelt {
                     WKInterfaceDevice.current().play(.retry)
                     diagnostics.add("no result for #\(counter)")
+                } else if entry.command == .ping {
+                    diagnostics.add("no answer to ping #\(counter) within \(Self.seconds(Timing.resultTimeout))")
                 }
             }
+            uploadDiagnostics()
         case .searching:
             if links.isEmpty, central?.isScanning == true, now.timeIntervalSince(scanStarted) > Timing.scanRestart {
                 stopScan()
@@ -738,6 +846,8 @@ final class RemoteCentral: NSObject, ObservableObject {
         switch scenario {
         case "mouse":
             mode = .mouse
+        case "keys":
+            mode = .keys
         case "pairing":
             pairing = .showingCode(name: "DESKTOP-DION", code: 482_913, attemptsLeft: nil)
         case "computers":
@@ -789,6 +899,7 @@ extension RemoteCentral: CBCentralManagerDelegate {
         if pairing == nil {
             setLink(.connecting)
         }
+        diagnostics.add("found a Slidecue service (RSSI \(RSSI) dBm), connecting")
         central.connect(peripheral, options: nil)
     }
 
@@ -801,7 +912,7 @@ extension RemoteCentral: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        diagnostics.add("connect failed: \(error?.localizedDescription ?? "?")")
+        diagnostics.add("connect failed: \(Self.describe(error))")
         links[peripheral.identifier] = nil
         if active == nil {
             stopScan() // only a fresh scan reports this PC again
@@ -816,15 +927,17 @@ extension RemoteCentral: CBCentralManagerDelegate {
         guard wasActive else {
             // Lost while reading its services or info: look again now, not after the timeout.
             if pairing == nil, active == nil, links.isEmpty {
-                diagnostics.add("disconnected during setup")
+                diagnostics.add("disconnected during setup: \(Self.describe(error))")
                 stopScan()
                 scheduleReconnect()
             }
             return
         }
-        diagnostics.add("disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
+        let rssi = lastRSSI.map { ", last RSSI \($0) dBm" } ?? ""
+        diagnostics.add("disconnected: \(Self.describe(error)); last frame from PC \(Self.ago(lastReceived)), last write \(Self.ago(lastSent))\(rssi)")
         active = nil
         session = nil
+        diagnosticsWanted = false
         pending.removeAll()
         if let pairing {
             switch pairing {
@@ -840,9 +953,45 @@ extension RemoteCentral: CBCentralManagerDelegate {
     }
 }
 
+extension RemoteCentral {
+    /// A CoreBluetooth error with its code, so the log tells a lost radio link (6) from the
+    /// PC closing the connection (7).
+    static func describe(_ error: Error?) -> String {
+        guard let error else { return "no error given" }
+        guard let bluetooth = error as? CBError else {
+            let ns = error as NSError
+            return "\(ns.localizedDescription) (\(ns.domain) \(ns.code))"
+        }
+        let meaning: String
+        switch bluetooth.code {
+        case .connectionTimeout: meaning = "link lost: supervision timeout"
+        case .peripheralDisconnected: meaning = "the PC closed the connection"
+        case .connectionFailed: meaning = "connection failed"
+        default: meaning = bluetooth.localizedDescription
+        }
+        return "\(meaning) (CBError \(bluetooth.code.rawValue))"
+    }
+}
+
+private extension Command {
+    /// Commands the presenter feels: a tap when the PC carried them out, a buzz when not.
+    var isFelt: Bool {
+        switch self {
+        case .next, .previous, .key: return true
+        default: return false
+        }
+    }
+}
+
 // MARK: - CBPeripheralDelegate
 
 extension RemoteCentral: CBPeripheralDelegate {
+    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        if error == nil {
+            lastRSSI = RSSI.intValue
+        }
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let service = peripheral.services?.first(where: { GATT.services.contains($0.uuid) }) else {
             if let link = links[peripheral.identifier] {
@@ -927,6 +1076,6 @@ extension RemoteCentral: CBPeripheralDelegate {
         // Windows reports changes to any app's GATT services on the PC; only ours matter.
         guard active?.peripheral.identifier == peripheral.identifier,
               invalidatedServices.contains(where: { GATT.services.contains($0.uuid) }) else { return }
-        restart("services changed")
+        restart("the PC changed its Slidecue service")
     }
 }

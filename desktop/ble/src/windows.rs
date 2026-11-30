@@ -13,14 +13,14 @@ use std::time::{Duration, Instant};
 
 use windows::core::{Ref, GUID, HSTRING};
 use windows::Devices::Bluetooth::GenericAttributeProfile::{
-    GattCharacteristicProperties, GattLocalCharacteristic, GattLocalCharacteristicParameters, GattProtectionLevel,
-    GattReadRequestedEventArgs, GattServiceProvider, GattServiceProviderAdvertisementStatus,
-    GattServiceProviderAdvertisementStatusChangedEventArgs, GattServiceProviderAdvertisingParameters,
-    GattWriteOption, GattWriteRequestedEventArgs,
+    GattCharacteristicProperties, GattCommunicationStatus, GattLocalCharacteristic, GattLocalCharacteristicParameters,
+    GattProtectionLevel, GattReadRequestedEventArgs, GattServiceProvider, GattServiceProviderAdvertisementStatus,
+    GattServiceProviderAdvertisementStatusChangedEventArgs, GattServiceProviderAdvertisingParameters, GattSession,
+    GattSessionStatus, GattSessionStatusChangedEventArgs, GattWriteOption, GattWriteRequestedEventArgs,
 };
 use windows::Devices::Bluetooth::{BluetoothAdapter, BluetoothError};
 use windows::Devices::Enumeration::DeviceInformation;
-use windows::Devices::Radios::RadioState;
+use windows::Devices::Radios::{Radio, RadioState};
 use windows::Foundation::TypedEventHandler;
 use windows::Storage::Streams::{DataReader, DataWriter, IBuffer};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
@@ -54,10 +54,13 @@ impl WinPeripheral {
                     let _ = RoInitialize(RO_INIT_MULTITHREADED);
                 }
                 let variants = Variant::list(&spec);
-                match Service::create(spec, info.clone(), events.clone(), worker_limits.clone(), activity.clone(), variants[0]) {
+                let sessions = Sessions::default();
+                match Service::create(spec, info.clone(), events.clone(), worker_limits.clone(), activity.clone(), sessions.clone(), variants[0]) {
                     Ok(service) => {
                         let _ = ready_tx.send(Ok(()));
-                        let mut worker = Worker { spec, info, events, limits: worker_limits, activity, variants, service: Some(service) };
+                        let _radio = watch_radio(&events);
+                        let mut worker =
+                            Worker { spec, info, events, limits: worker_limits, activity, sessions, variants, service: Some(service) };
                         worker.run(command_rx);
                     }
                     Err(e) => {
@@ -92,6 +95,85 @@ impl Drop for WinPeripheral {
             let _ = worker.join();
         }
     }
+}
+
+/// The GATT sessions of the watches that wrote or subscribed, with their status handlers,
+/// so the debug log shows when and why Windows closed a connection (the watch left, or the
+/// link was lost). Holding a session does not keep the connection up (`MaintainConnection`
+/// stays off).
+#[derive(Clone, Default)]
+struct Sessions(Arc<Mutex<HashMap<ClientId, GattSession>>>);
+
+impl Sessions {
+    /// Starts watching the session of `client` if it is new.
+    fn track(&self, client: &ClientId, session: GattSession, events: &Sender<BleEvent>) {
+        let mut known = self.0.lock().unwrap();
+        if known.contains_key(client) {
+            return;
+        }
+        let status_events = events.clone();
+        let status_sessions = self.clone();
+        let status_client = client.clone();
+        let registered = session.SessionStatusChanged(&TypedEventHandler::new(
+            move |_sender: Ref<GattSession>, args: Ref<GattSessionStatusChangedEventArgs>| {
+                let Ok(args) = args.ok() else { return Ok(()) };
+                let status = args.Status().unwrap_or(GattSessionStatus::Closed);
+                let error = args.Error().unwrap_or(BluetoothError::Success);
+                let name = if status == GattSessionStatus::Active { "active" } else { "closed" };
+                let _ = status_events.send(BleEvent::Log(format!("{}: GATT session {name} ({})", short(&status_client), describe(error))));
+                if status == GattSessionStatus::Closed {
+                    status_sessions.0.lock().unwrap().remove(&status_client);
+                }
+                Ok(())
+            },
+        ));
+        let pdu_events = events.clone();
+        let pdu_client = client.clone();
+        let _ = session.MaxPduSizeChanged(&TypedEventHandler::new(move |sender: Ref<GattSession>, _args: Ref<windows::core::IInspectable>| {
+            if let Ok(session) = sender.ok() {
+                let size = session.MaxPduSize().map(|s| s.to_string()).unwrap_or("?".into());
+                let _ = pdu_events.send(BleEvent::Log(format!("{}: ATT MTU now {size}", short(&pdu_client))));
+            }
+            Ok(())
+        }));
+        let state = match session.SessionStatus() {
+            Ok(s) if s == GattSessionStatus::Active => "active",
+            Ok(_) => "closed",
+            Err(_) => "?",
+        };
+        let pdu = session.MaxPduSize().map(|s| s.to_string()).unwrap_or("?".into());
+        let note = if registered.is_err() { "; status changes not available" } else { "" };
+        let _ = events.send(BleEvent::Log(format!("{}: watching GATT session ({state}, ATT MTU {pdu}){note}", short(client))));
+        known.insert(client.clone(), session);
+    }
+}
+
+/// The end of a WinRT device id ("BluetoothLE#BluetoothLE<adapter>-<peer>"): the peer's
+/// address, enough to tell connections apart.
+fn short(client: &str) -> &str {
+    client.rsplit(['-', '#']).next().unwrap_or(client)
+}
+
+/// Logs when the Bluetooth radio is switched off or on (by the user, airplane mode, or a
+/// driver reset). The returned radio must be kept for the handler to stay registered.
+fn watch_radio(events: &Sender<BleEvent>) -> Option<Radio> {
+    let radio = BluetoothAdapter::GetDefaultAsync().and_then(|op| op.join()).and_then(|a| a.GetRadioAsync()).and_then(|op| op.join()).ok()?;
+    let radio_events = events.clone();
+    radio
+        .StateChanged(&TypedEventHandler::new(move |sender: Ref<Radio>, _args: Ref<windows::core::IInspectable>| {
+            if let Ok(radio) = sender.ok() {
+                let state = match radio.State() {
+                    Ok(s) if s == RadioState::On => "on",
+                    Ok(s) if s == RadioState::Off => "off",
+                    Ok(s) if s == RadioState::Disabled => "disabled",
+                    _ => "unknown",
+                };
+                let _ = radio_events.send(BleEvent::Log(format!("Bluetooth radio {state}")));
+            }
+            Ok(())
+        }))
+        .ok()?;
+    Some(radio)
 }
 
 /// The registered service. Holding the objects keeps the service and its handlers alive.
@@ -199,6 +281,7 @@ struct Worker {
     limits: Arc<Mutex<HashMap<ClientId, usize>>>,
     /// When a central last wrote to rx.
     activity: Arc<Mutex<Option<Instant>>>,
+    sessions: Sessions,
     variants: Vec<Variant>,
     service: Option<Service>,
 }
@@ -216,8 +299,13 @@ impl Worker {
         match commands.recv_timeout(timeout) {
             Ok(Command::Notify(client, data)) => {
                 if let Some(service) = &self.service {
-                    if let Err(e) = service.notify(&client, &data) {
-                        let _ = self.events.send(BleEvent::Error(BleError::Other(format!("notification: {e}"))));
+                    match service.notify(&client, &data) {
+                        Ok(Delivery::Sent) => {}
+                        Ok(Delivery::NotSubscribed) => self.log(format!("{}: notification dropped, not subscribed (any more)", short(&client))),
+                        Ok(Delivery::Failed(why)) => self.log(format!("{}: notification failed: {why}", short(&client))),
+                        Err(e) => {
+                            let _ = self.events.send(BleEvent::Error(BleError::Other(format!("notification: {e}"))));
+                        }
                     }
                 }
                 Ok(())
@@ -230,7 +318,15 @@ impl Worker {
     /// Replaces the service with one advertised the given way.
     fn rebuild(&mut self, variant: Variant) {
         self.service = None; // stop and release before registering a UUID again
-        match Service::create(self.spec, self.info.clone(), self.events.clone(), self.limits.clone(), self.activity.clone(), variant) {
+        match Service::create(
+            self.spec,
+            self.info.clone(),
+            self.events.clone(),
+            self.limits.clone(),
+            self.activity.clone(),
+            self.sessions.clone(),
+            variant,
+        ) {
             Ok(service) => self.service = Some(service),
             Err(e) => self.log(format!("rebuild failed: {e}")),
         }
@@ -238,6 +334,12 @@ impl Worker {
 
     fn status(&self) -> Option<GattServiceProviderAdvertisementStatus> {
         self.service.as_ref().map(Service::status)
+    }
+
+    /// For the debug log: how long ago a watch last wrote, and how many are subscribed.
+    fn activity_note(&self) -> String {
+        let last = self.activity.lock().unwrap().map(|t| format!("{:.0} s ago", t.elapsed().as_secs_f64())).unwrap_or("never".into());
+        format!("last write {last}, {} subscribed", self.limits.lock().unwrap().len())
     }
 
     fn client_connected(&self) -> bool {
@@ -326,6 +428,9 @@ impl Worker {
                 since = Instant::now();
                 continue;
             }
+            if holding {
+                self.log(format!("no watch active any more ({})", self.activity_note()));
+            }
             holding = false;
             if since.elapsed() < GRACE {
                 continue;
@@ -353,7 +458,7 @@ impl Worker {
             if !matches!(reported, Some(AdvertisingState::Aborted(_))) {
                 reported = None; // report "runs" again once it is back
             }
-            self.log(format!("status: {name}; rebuilding the service, attempt {}", rebuilds + 1));
+            self.log(format!("status: {name}; rebuilding the service, attempt {} ({})", rebuilds + 1, self.activity_note()));
             self.rebuild(self.variants[index]);
         }
     }
@@ -366,6 +471,7 @@ impl Service {
         events: Sender<BleEvent>,
         limits: Arc<Mutex<HashMap<ClientId, usize>>>,
         activity: Arc<Mutex<Option<Instant>>>,
+        sessions: Sessions,
         variant: Variant,
     ) -> Result<Self, BleError> {
         let status = adapter_status()?;
@@ -423,12 +529,16 @@ impl Service {
             .map_err(winrt)?;
 
         let write_events = events.clone();
+        let write_sessions = sessions.clone();
         rx_ch
             .WriteRequested(&TypedEventHandler::new(
                 move |_sender: Ref<GattLocalCharacteristic>, args: Ref<GattWriteRequestedEventArgs>| {
                     match take_write(&args) {
-                        Ok(event) => {
+                        Ok((event, session)) => {
                             *activity.lock().unwrap() = Some(Instant::now());
+                            if let BleEvent::Write { client, .. } = &event {
+                                write_sessions.track(client, session, &write_events);
+                            }
                             let _ = write_events.send(event);
                         }
                         Err(e) => {
@@ -450,6 +560,9 @@ impl Service {
                     for i in 0..clients.Size().unwrap_or(0) {
                         if let Ok(client) = clients.GetAt(i) {
                             if let (Ok(id), Ok(size)) = (client_id(&client), client.MaxNotificationSize()) {
+                                if let Ok(session) = client.Session() {
+                                    sessions.track(&id, session, &subscribe_events);
+                                }
                                 now.insert(id, size as usize);
                             }
                         }
@@ -515,16 +628,28 @@ impl Service {
         self.provider.AdvertisementStatus().unwrap_or(GattServiceProviderAdvertisementStatus::Stopped)
     }
 
-    fn notify(&self, client: &ClientId, data: &[u8]) -> windows::core::Result<()> {
+    fn notify(&self, client: &ClientId, data: &[u8]) -> windows::core::Result<Delivery> {
         let clients = self.tx.SubscribedClients()?;
         for i in 0..clients.Size()? {
             let subscribed = clients.GetAt(i)?;
             if client_id(&subscribed).ok().as_ref() == Some(client) {
                 let buffer = buffer(data)?;
-                self.tx.NotifyValueForSubscribedClientAsync(&buffer, &subscribed)?.join()?;
+                let result = self.tx.NotifyValueForSubscribedClientAsync(&buffer, &subscribed)?.join()?;
+                let status = result.Status()?;
+                if status == GattCommunicationStatus::Success {
+                    return Ok(Delivery::Sent);
+                }
+                let name = match status {
+                    s if s == GattCommunicationStatus::Unreachable => "unreachable",
+                    s if s == GattCommunicationStatus::ProtocolError => "protocol error",
+                    s if s == GattCommunicationStatus::AccessDenied => "access denied",
+                    _ => "unknown status",
+                };
+                let code = result.ProtocolError().and_then(|r| r.Value()).map(|c| format!(" {c:#04x}")).unwrap_or_default();
+                return Ok(Delivery::Failed(format!("{name}{code}")));
             }
         }
-        Ok(())
+        Ok(Delivery::NotSubscribed)
     }
 }
 
@@ -540,7 +665,15 @@ fn answer_read(args: &Ref<GattReadRequestedEventArgs>, info: &InfoValue) -> wind
     result
 }
 
-fn take_write(args: &Ref<GattWriteRequestedEventArgs>) -> windows::core::Result<BleEvent> {
+/// What became of a notification.
+enum Delivery {
+    Sent,
+    /// The watch is not (or no longer) in the subscriber list; nothing was sent.
+    NotSubscribed,
+    Failed(String),
+}
+
+fn take_write(args: &Ref<GattWriteRequestedEventArgs>) -> windows::core::Result<(BleEvent, GattSession)> {
     let args = args.ok()?;
     let deferral = args.GetDeferral()?;
     let result = (|| {
@@ -552,7 +685,7 @@ fn take_write(args: &Ref<GattWriteRequestedEventArgs>) -> windows::core::Result<
         if request.Option()? == GattWriteOption::WriteWithResponse {
             request.Respond()?;
         }
-        Ok(BleEvent::Write { client, data, mtu })
+        Ok((BleEvent::Write { client, data, mtu }, session))
     })();
     deferral.Complete()?;
     result
