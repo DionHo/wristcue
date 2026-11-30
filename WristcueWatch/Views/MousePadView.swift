@@ -124,11 +124,11 @@ struct TouchpadGesture {
 
     /// Width of the edge zone along the display's edges (not the pad's): the pad leaves
     /// room around it, and a fingertip's centre stays well away from where it touches.
-    private static let edgeBand: Double = 18
+    private static let edgeBand: Double = 10
     /// Distance from the entry point (points) that does nothing yet, against creeping.
     private static let edgeDeadZone: Double = 2
     /// Pointer speed per point of distance beyond the dead zone, in units per second.
-    private static let edgeRate: Double = 21
+    private static let edgeRate: Double = 10.5
     private static let edgeMaxDistance: Double = 26
 
     private var start: Date?
