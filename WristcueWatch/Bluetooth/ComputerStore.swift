@@ -24,6 +24,13 @@ final class ComputerStore {
     private enum Keys {
         static let computers = "computers"
         static let watchID = "watch.id"
+        static let selected = "computers.selected"
+    }
+
+    /// The PC the watch connects to, as chosen in the list; kept across launches.
+    var selectedID: String? {
+        get { defaults.string(forKey: Keys.selected) }
+        set { defaults.set(newValue, forKey: Keys.selected) }
     }
 
     /// Random, made once; tells the PC which key to use. Not secret.

@@ -70,7 +70,7 @@ before editing. Swift language mode 5.
 
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository).
-- Current versions: watch app 0.3.0 (TestFlight), PC app 0.2.0 (`Slidecue.exe` from the
+- Current versions: watch app 0.3.1 (TestFlight), PC app 0.2.0 (`Slidecue.exe` from the
   Desktop workflow artifacts), probe 0.2.0. `main` = `3ede257` (fast-forwarded on the owner's
   request; `main` holds no other commits). Watch 0.2.3+ and PC 0.1.3+ belong together (old
   PC + new watch = double acceleration); the arrow keys need PC 0.2.0 (older: "too old").
@@ -85,6 +85,11 @@ before editing. Swift language mode 5.
   file. The watch log is persisted (Documents/diagnostics.log, 400 lines, shareable) and now
   records CBError codes (6 = link lost, 7 = PC closed), RSSI, ping times, scene phases and
   timer gaps (app suspended). Next step: owner sends a log of a drop.
+- Watch 0.3.1: the watch connects only to the PC selected in its list (`current`, saved as
+  `computers.selected`); other paired PCs are skipped (their peripheral ids for 120 s).
+  Before, it took any paired PC that answered first, so with the owner's Windows PC
+  "SIRIUS" and the Ubuntu PC both in range it jumped back to SIRIUS seconds after
+  choosing Ubuntu, or whenever the Ubuntu link dropped. Ubuntu itself connected fine.
 - Arrow-key mode (watch 0.3.0): third mode via the bottom-right switch (slides → mouse →
   keys), up/down/left/right around Enter, Backspace bottom left, Double Tap = Enter, crown =
   up/down. Protocol: `Key` command `03` (fixtures updated).

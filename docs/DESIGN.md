@@ -21,7 +21,7 @@ that needs no admin rights and turns commands into key presses or pointer input.
 | Diagnostics | The watch keeps its link log in a file (Computers › Diagnostics, shareable). The PC's "Debug log" setting writes `slidecue-debug.log` next to its settings (Bluetooth events with milliseconds: GATT session status with the Bluetooth error, failed notifications, gaps, commands) and sets an info flag; the watch then sends its own lines there, so one file shows both sides. |
 | Extras in v1 | Complication that launches the app. Start/End, black screen and timer later. |
 | Staying connected | App stays frontmost (also dimmed) – the owner sets "Return to Clock › Slidecue › After 1 hour" – plus an optional "mindfulness" extended runtime session (up to 1 h). |
-| Pairing | n:m: the PC lists watches, the watch lists PCs. Six-digit code shown on the watch, typed on the PC; the watch stores the pairing automatically after the PC's confirmation. |
+| Pairing | n:m: the PC lists watches, the watch lists PCs. Six-digit code shown on the watch, typed on the PC; the watch stores the pairing automatically after the PC's confirmation. The watch connects only to the PC selected in its list (kept across launches); other paired PCs in range are left alone until the user picks one (until watch 0.3.0 it took whichever paired PC answered first, so it jumped between PCs). |
 | Name | "Slidecue" on watch, iPhone and App Store Connect; internal name wristcue, bundle ID `io.github.dionho.wristcue`. |
 | TestFlight | Unsigned archive (no App Group needed); runs allowed whenever a build is ready. |
 

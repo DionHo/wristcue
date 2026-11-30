@@ -86,8 +86,16 @@ final class RemoteCentral: NSObject, ObservableObject {
     @Published private(set) var bluetooth: BluetoothAvailability = .unknown
     @Published private(set) var link: LinkPhase = .idle
     @Published private(set) var computers: [PairedComputer] = []
-    /// The PC the link is for (or being searched for).
-    @Published private(set) var current: PairedComputer?
+    /// The PC the link is for (or being searched for). Only this one is connected to: other
+    /// paired PCs in range are skipped until the user picks one in the list.
+    @Published private(set) var current: PairedComputer? {
+        didSet {
+            if current?.id != oldValue?.id {
+                store.selectedID = current?.id
+                skipped.removeAll()
+            }
+        }
+    }
     @Published private(set) var pairing: PairingPhase?
     @Published private(set) var openComputers: [OpenComputer] = []
     @Published private(set) var warning: ComputerWarning?
@@ -113,6 +121,8 @@ final class RemoteCentral: NSObject, ObservableObject {
         /// Diagnostics lines sent to the PC per second, and the most sent after a reconnect.
         static let logLinesPerTick = 4
         static let logBacklog = 150
+        /// How long another paired PC is left alone before its info is read again.
+        static let skipFor: TimeInterval = 120
     }
 
     private enum GATT {
@@ -152,6 +162,10 @@ final class RemoteCentral: NSObject, ObservableObject {
     private var links: [UUID: Link] = [:]
     /// Peripherals that turned out not to be a paired PC during this scan.
     private var ignored: Set<UUID> = []
+    /// Peripherals that turned out to be another PC than the selected one, and when. Kept
+    /// across scans for a while, so the watch doesn't connect to them every 10 s to read
+    /// their info again while it looks for the selected PC.
+    private var skipped: [UUID: Date] = [:]
     /// The link used for the session or the pairing.
     private var active: Link?
     private var session: WatchSession?
@@ -197,7 +211,9 @@ final class RemoteCentral: NSObject, ObservableObject {
         diagnostics = DiagnosticsLog(persistent: scenario == nil)
         super.init()
         computers = store.load()
-        current = computers.first
+        // The list is sorted by last use; a PC picked in the list wins even if it was not
+        // reached since.
+        current = computers.first { $0.id == store.selectedID } ?? computers.first
         if let scenario {
             demo = scenario
             startDemo(scenario)
@@ -308,6 +324,7 @@ final class RemoteCentral: NSObject, ObservableObject {
     func startPairing() {
         guard demo == nil else { return }
         diagnostics.add("pairing started")
+        skipped.removeAll()
         tearDown(reason: "pairing")
         pairing = .searching
         openComputers = []
@@ -333,6 +350,7 @@ final class RemoteCentral: NSObject, ObservableObject {
     /// Makes `computer` the one to connect to and reconnects.
     func select(_ computer: PairedComputer) {
         guard demo == nil, computer.id != current?.id || link != .ready else { return }
+        diagnostics.add("\(computer.name) selected")
         current = computer
         tearDown(reason: "switching PC")
         setLink(.idle)
@@ -345,7 +363,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         store.save(computers)
         if current?.id == computer.id {
             tearDown(reason: "forgot PC")
-            current = computers.first
+            current = computers.max { $0.lastUsed < $1.lastUsed }
             setLink(computers.isEmpty ? .idle : .searching)
             resume()
         }
@@ -606,7 +624,17 @@ final class RemoteCentral: NSObject, ObservableObject {
             ignore(link)
             return
         }
-        // Prefer the selected PC; any other paired PC that answers first is accepted too.
+        // Only the selected PC. Taking any paired PC that answered first made the watch
+        // jump to another PC in range whenever the link to the chosen one dropped, or right
+        // after choosing it (whichever advertised first won).
+        guard computers[index].id == current?.id else {
+            if skipped[link.peripheral.identifier] == nil {
+                diagnostics.add("skipping \(info.name): \(current?.name ?? "another computer") is selected")
+            }
+            skipped[link.peripheral.identifier] = Date()
+            ignore(link)
+            return
+        }
         var computer = computers[index]
         if computer.name != info.name {
             computer.name = info.name
@@ -892,6 +920,10 @@ extension RemoteCentral: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let id = peripheral.identifier
         guard links[id] == nil, !ignored.contains(id) else { return }
+        if pairing == nil, let since = skipped[id] {
+            guard Date().timeIntervalSince(since) > Timing.skipFor else { return }
+            skipped[id] = nil
+        }
         guard pairing == .searching || (pairing == nil && active == nil) else { return }
         let link = Link(peripheral: peripheral)
         links[id] = link
