@@ -71,7 +71,7 @@ before editing. Swift language mode 5.
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository). Everything below is built and
   green in CI; nothing has run on the owner's watch or PCs yet.
-- Watch app 0.2.6: pairing, session, slides, mouse pad, computers/settings, tips,
+- Watch app 0.2.7: pairing, session, slides, mouse pad, computers/settings, tips,
   diagnostics, complication; screenshots from the simulator's demo mode in `docs/screenshots/`.
 - PC app: pairing UI, sessions, input on all three backends, tray, autostart, key store.
   Screenshots of the window (demo mode) in `docs/screenshots/pc-*.png`.
@@ -113,7 +113,12 @@ before editing. Swift language mode 5.
   Owner's next call → watch 0.2.5: the zone is measured from the *display's* edges (18 pt,
   global coordinates vs. `screenBounds`), so it lies mostly outside the pad; any touch that
   starts on the pad may use it (no more "armed only from the middle"). Owner: "much
-  better" → watch 0.2.6: band 10 pt, edge speed halved to 10.5 units/s per pt.
+  better" → watch 0.2.6: band 10 pt, edge speed halved to 10.5 units/s per pt (merged to
+  `main` at 964a703). Then: the left edge worked, the right edge only steered (pointer did
+  not go on to the right): a fingertip's centre barely gets further once inside the right
+  band, and the speed came from the distance since entering. Watch 0.2.7: speed out across
+  the edge from the depth in the band (35 → 65 units/s), steering along the edge stays
+  rubber-band (10.5 per pt beyond 2 pt).
 - Unverified until tried on hardware: watch ↔ Windows/BlueZ peripheral in practice, how long
   the link holds with the wrist down (frontmost state, mindfulness session), haptics while
   dimmed, the RemoteDesktop portal on GNOME 46 (input-only session), the tray while the

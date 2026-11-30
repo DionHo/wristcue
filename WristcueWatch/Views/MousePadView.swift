@@ -103,11 +103,11 @@ struct MousePadView: View {
 /// delay, a drag would start as click + press, which programs read as a double-click drag.
 ///
 /// The pad is small, so two things make up for it (docs/RESEARCH.md, "Pointing on a small
-/// touch surface"): the gain rises with finger speed (pointer acceleration), and the outer
-/// band of the display works like RubberEdge (Casiez et al. 2007): once the finger has moved
-/// into it, its
-/// distance from the entry point sets a speed at which the pointer keeps moving, like a
-/// rubber band. It starts at zero, so there is no jump, and moving the finger steers it.
+/// touch surface"): the gain rises with finger speed (pointer acceleration), and a finger in
+/// the outer band of the display keeps the pointer moving out across that edge, faster the
+/// deeper it sits in the band (edge motion, as in touchpad drivers). Along the edge it works
+/// like RubberEdge (Casiez et al. 2007): the distance moved since entering the band sets a
+/// speed, so sliding the finger up or down the edge steers.
 struct TouchpadGesture {
     /// Movement below this (points) still counts as a tap.
     private static let tapSlop: Double = 6
@@ -125,9 +125,15 @@ struct TouchpadGesture {
     /// Width of the edge zone along the display's edges (not the pad's): the pad leaves
     /// room around it, and a fingertip's centre stays well away from where it touches.
     private static let edgeBand: Double = 10
-    /// Distance from the entry point (points) that does nothing yet, against creeping.
+    /// Speed out across the edge, in units per second, from the band's inner border to the
+    /// display's edge. It depends on where the finger is, not on how far it moved after
+    /// entering: on the right edge a fingertip's centre barely gets further once inside, so
+    /// a speed from the entry distance left the pointer standing there.
+    private static let edgeSlowSpeed: Double = 35
+    private static let edgeFastSpeed: Double = 65
+    /// Steering along the edge: distance from the entry point (points) that does nothing
+    /// yet, against creeping, then units per second per point, up to a maximum distance.
     private static let edgeDeadZone: Double = 2
-    /// Pointer speed per point of distance beyond the dead zone, in units per second.
     private static let edgeRate: Double = 10.5
     private static let edgeMaxDistance: Double = 26
 
@@ -218,27 +224,34 @@ struct TouchpadGesture {
     private mutating func followEdge(_ point: CGPoint, remote: RemoteCentral) {
         // Every touch starts on the pad (the gesture only begins there), which is all the
         // edge zone asks for; it sits mostly outside the pad.
-        guard Self.inEdge(point) else {
+        guard let edge = Self.edge(at: point) else {
             if edgeAnchor != nil {
                 edgeAnchor = nil
                 remote.setEdgeVelocity(dx: 0, dy: 0)
             }
             return
         }
-        guard let anchor = edgeAnchor else {
+        let anchor: CGPoint
+        if let existing = edgeAnchor {
+            anchor = existing
+        } else {
+            anchor = point
             edgeAnchor = point
             WKInterfaceDevice.current().play(.click)
-            return
         }
-        let ox = Double(point.x - anchor.x)
-        let oy = Double(point.y - anchor.y)
-        let distance = hypot(ox, oy)
-        guard distance > Self.edgeDeadZone else {
-            remote.setEdgeVelocity(dx: 0, dy: 0)
-            return
-        }
-        let rate = Self.edgeRate * (min(distance, Self.edgeMaxDistance) - Self.edgeDeadZone)
-        remote.setEdgeVelocity(dx: ox / distance * rate, dy: oy / distance * rate)
+        let dx = edge.x != 0 ? edge.x * Self.outwardSpeed(edge.depthX) : Self.steering(Double(point.x - anchor.x))
+        let dy = edge.y != 0 ? edge.y * Self.outwardSpeed(edge.depthY) : Self.steering(Double(point.y - anchor.y))
+        remote.setEdgeVelocity(dx: dx, dy: dy)
+    }
+
+    private static func outwardSpeed(_ depth: Double) -> Double {
+        edgeSlowSpeed + (edgeFastSpeed - edgeSlowSpeed) * min(max(depth / edgeBand, 0), 1)
+    }
+
+    private static func steering(_ offset: Double) -> Double {
+        let distance = min(abs(offset), edgeMaxDistance) - edgeDeadZone
+        guard distance > 0 else { return 0 }
+        return (offset < 0 ? -1 : 1) * edgeRate * distance
     }
 
     private static func gain(at speed: Double) -> Double {
@@ -246,14 +259,27 @@ struct TouchpadGesture {
         return slowGain + (fastGain - slowGain) * t * t * (3 - 2 * t)
     }
 
-    /// `point` in global coordinates, which on the watch are the display's.
-    private static func inEdge(_ point: CGPoint) -> Bool {
+    /// Which edges of the display `point` (global coordinates, which on the watch are the
+    /// display's) is close to: the outward direction per axis (-1, 0 or 1) and how deep in
+    /// the band it is (0 at the inner border, `edgeBand` at the display's edge and beyond).
+    private static func edge(at point: CGPoint) -> (x: Double, y: Double, depthX: Double, depthY: Double)? {
         let screen = WKInterfaceDevice.current().screenBounds
         let width = Double(screen.width)
         let height = Double(screen.height)
-        guard width > 2 * edgeBand, height > 2 * edgeBand else { return false }
-        let x = Double(point.x)
-        let y = Double(point.y)
-        return x < edgeBand || y < edgeBand || x > width - edgeBand || y > height - edgeBand
+        guard width > 2 * edgeBand, height > 2 * edgeBand else { return nil }
+        let horizontal = axis(Double(point.x), size: width)
+        let vertical = axis(Double(point.y), size: height)
+        guard horizontal.direction != 0 || vertical.direction != 0 else { return nil }
+        return (horizontal.direction, vertical.direction, horizontal.depth, vertical.depth)
+    }
+
+    private static func axis(_ value: Double, size: Double) -> (direction: Double, depth: Double) {
+        if value < edgeBand {
+            return (-1, min(edgeBand - value, edgeBand))
+        }
+        if value > size - edgeBand {
+            return (1, min(value - (size - edgeBand), edgeBand))
+        }
+        return (0, 0)
     }
 }
