@@ -70,7 +70,7 @@ struct KeysView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                StatusLink()
+                StatusLabel()
             }
         }
     }

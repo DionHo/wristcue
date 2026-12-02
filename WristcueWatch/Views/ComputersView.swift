@@ -116,6 +116,8 @@ struct TipsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                Text("Hold the button at the bottom right to get here: computers and settings.")
+                    .font(.footnote)
                 Text("Before the talk")
                     .font(.headline)
                 Text("Settings › General › Return to Clock › Slidecue › Custom › After 1 hour. Otherwise the watch goes back to the clock face after two minutes and the link ends.")

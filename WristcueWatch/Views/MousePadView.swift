@@ -52,7 +52,7 @@ struct MousePadView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                StatusLink()
+                StatusLabel()
             }
         }
     }

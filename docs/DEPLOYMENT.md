@@ -185,6 +185,7 @@ dort beim Anmelden „Ubuntu on Xorg“ wählen.
 | Uhr brummt länger nach *Weiter* | Der PC hat nicht geantwortet; Uhr zeigt unter PCs › Diagnose, was passiert ist (Screenshot hilft). |
 | Uhr: „Das PC-Programm ist für diesen Befehl zu alt“ bei den Pfeiltasten | PC-Programm 0.2.0 oder neuer nehmen. |
 | Uhr: keine Pfeiltasten | Ab Uhr-App 0.3.2 aus; einschalten unter PCs › Einstellungen › *Pfeiltasten*. |
+| Uhr: Wo ist die PC-Liste? | Ab Uhr-App 0.3.4: Taste unten rechts gedrückt halten. Der PC-Name oben ist nur noch eine Anzeige. |
 
 ### Verbindungsabbrüche aufzeichnen (Debug-Protokoll)
 

@@ -7,6 +7,18 @@ enum Route: Hashable {
     case tips
 }
 
+private struct OpenComputersKey: EnvironmentKey {
+    static var defaultValue: () -> Void { {} }
+}
+
+extension EnvironmentValues {
+    /// Opens the computer list and the settings (held mode button).
+    var openComputers: () -> Void {
+        get { self[OpenComputersKey.self] }
+        set { self[OpenComputersKey.self] = newValue }
+    }
+}
+
 /// Decides which top-level screen is shown: a Bluetooth problem, the welcome screen, the
 /// pairing flow, or the remote (slides or mouse pad).
 struct RootView: View {
@@ -18,6 +30,11 @@ struct RootView: View {
     var body: some View {
         NavigationStack(path: $path) {
             content
+                .environment(\.openComputers, {
+                    if path.last != .computers {
+                        path.append(.computers)
+                    }
+                })
                 .navigationDestination(for: Route.self) { route in
                     switch route {
                     case .computers:
@@ -171,21 +188,21 @@ struct UnknownToComputerView: View {
     }
 }
 
-/// The computer's name with a coloured dot for the link; opens the computer list.
-struct StatusLink: View {
+/// The computer's name with a coloured dot for the link. Only a label: the computer list
+/// opens by holding the mode button.
+struct StatusLabel: View {
     @EnvironmentObject private var remote: RemoteCentral
 
     var body: some View {
-        NavigationLink(value: Route.computers) {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(color)
-                    .frame(width: 7, height: 7)
-                Text(verbatim: remote.current?.name ?? "Slidecue")
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(1)
-            }
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+            Text(verbatim: remote.current?.name ?? "Slidecue")
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
     }
 
@@ -199,8 +216,8 @@ struct StatusLink: View {
 
     private var accessibilityText: Text {
         switch remote.link {
-        case .ready: return Text("Connected, computers and settings")
-        default: return Text("Not connected, computers and settings")
+        case .ready: return Text("Connected to \(remote.current?.name ?? "Slidecue")")
+        default: return Text("Not connected")
         }
     }
 }

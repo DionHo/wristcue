@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 
 /// The presentation remote: a big Next button (tap, Double Tap, or the crown forward), a
 /// smaller Back button (or the crown backward) and the switch to the mouse pad.
@@ -71,7 +72,7 @@ struct RemoteView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                StatusLink()
+                StatusLabel()
             }
         }
     }
@@ -79,25 +80,46 @@ struct RemoteView: View {
 
 /// The switch at the bottom right of every mode: slides → mouse pad → (arrow keys, if
 /// switched on) → slides. It shows where it leads, in the same place on every screen, so
-/// tapping the same spot steps through the modes.
+/// tapping the same spot steps through the modes. Holding it opens the computer list and
+/// the settings, which have no button of their own on these screens: one at the top was
+/// too easy to hit by accident, and pressing the crown always leaves the app.
 struct ModeButton: View {
     @EnvironmentObject private var remote: RemoteCentral
+    @Environment(\.openComputers) private var openComputers
     @AppStorage("keys.enabled") private var keysEnabled = false
+    @State private var pressed = false
 
     private var destination: RemoteMode {
         remote.mode.next(keysEnabled: keysEnabled)
     }
 
     var body: some View {
-        Button {
-            remote.cycleMode()
-        } label: {
-            Image(systemName: symbol)
-                .font(.title3)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .buttonStyle(PadButtonStyle(fill: fill, foreground: destination == .slides ? .accentColor : .primary))
-        .accessibilityLabel(label)
+        // Not a Button: its action would also run when a long press ends.
+        Image(systemName: symbol)
+            .font(.title3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(destination == .slides ? Color.accentColor : Color.primary)
+            .background(fill.opacity(pressed ? 0.6 : 1), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .onTapGesture {
+                remote.cycleMode()
+            }
+            .onLongPressGesture(minimumDuration: 0.5) {
+                WKInterfaceDevice.current().play(.click)
+                openComputers()
+            } onPressingChanged: { isPressing in
+                pressed = isPressing
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityHint("Hold for computers and settings")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                remote.cycleMode()
+            }
+            .accessibilityAction(named: Text("Computers and settings")) {
+                openComputers()
+            }
     }
 
     private var symbol: String {

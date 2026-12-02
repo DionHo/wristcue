@@ -95,10 +95,10 @@ else before relying on it.
 |---|---|
 | Welcome | "No computer paired yet", Pair computer |
 | Pairing | PCs with an open pairing window (picked automatically if only one), then the code, attempts left, result |
-| Slides | status pill (PC name, green/yellow/red), big Next, Back, mode switch (to the mouse pad) |
-| Mouse pad | touch area, right click, mode switch (to the arrow keys) |
-| Arrow keys | up, down, left, right around Enter, Backspace, mode switch (back to slides) |
-| Computers | paired PCs (switch, swipe to forget), pair another, settings (crown, keep awake), tips, diagnostics |
+| Slides | status label (PC name, green/yellow/red; not a button, it was hit by accident), big Next, Back, mode switch (to the mouse pad; held: Computers) |
+| Mouse pad | touch area, right click, mode switch (to the arrow keys if on, else slides; held: Computers) |
+| Arrow keys | up, down, left, right around Enter, Backspace, mode switch (back to slides; held: Computers) |
+| Computers | paired PCs (switch, swipe to forget), pair another, settings (crown, arrow keys, keep awake), tips, diagnostics |
 
 The link exists while the app is active or inactive (wrist down, dimmed); in the background
 the app sends Bye and disconnects. Haptics: a click when the PC confirms Next/Back or a key,
