@@ -70,7 +70,7 @@ before editing. Swift language mode 5.
 
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository).
-- Current versions: watch app 0.3.5 (TestFlight), PC app 0.2.2 (`Slidecue.exe` from the
+- Current versions: watch app 0.3.6 (TestFlight), PC app 0.2.2 (`Slidecue.exe` from the
   Desktop workflow artifacts), probe 0.2.2. `main` = `a571875` (fast-forwarded on the owner's
   request; `main` holds no other commits). Watch 0.2.3+ and PC 0.1.3+ belong together (old
   PC + new watch = double acceleration); the arrow keys need PC 0.2.0 (older: "too old").
@@ -120,6 +120,9 @@ before editing. Swift language mode 5.
   buttons opens Computers (`swipeLeftOpensComputers`, `openComputers` environment action from
   `RootView`; not on the mouse pad itself), `SwipeGuard` keeps the button under the finger
   from firing; the long press is gone. The crown press can't be used (watchOS leaves the app).
+  Screenshots showed the clock stays with the bar hidden; 0.3.6 keeps `RemoteLayout.labelRoom`
+  free above the centred pad content (the name touched the chevron on 40 mm) and shows the
+  name compactly in the arrow keys' empty top-left cell (it ran across the Up key).
 - Arrow-key mode (watch 0.3.0): third mode via the bottom-right switch (slides → mouse →
   keys), up/down/left/right around Enter, Backspace bottom left, Double Tap = Enter, crown =
   up/down. Protocol: `Key` command `03` (fixtures updated).

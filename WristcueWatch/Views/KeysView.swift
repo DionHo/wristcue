@@ -13,10 +13,14 @@ struct KeysView: View {
 
     var body: some View {
         // Three equal columns, so the arrows line up as a cross around Enter.
-        RemoteScreen {
+        RemoteScreen(showsLabel: false) {
             VStack(spacing: 6) {
                 HStack(spacing: 6) {
-                    Color.clear
+                    // Low in the cell: its top lies under the display's rounded corner.
+                    StatusLabel(compact: true)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, 6)
+                        .allowsHitTesting(false)
                     key(.up, symbol: "chevron.up", label: "Up")
                     Color.clear
                 }

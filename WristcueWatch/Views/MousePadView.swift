@@ -63,6 +63,7 @@ struct MousePadView: View {
                         .multilineTextAlignment(.center)
                     LinkStateLabel()
                 }
+                .padding(.top, RemoteLayout.labelRoom)
                 .foregroundStyle(.secondary)
                 .allowsHitTesting(false)
             }

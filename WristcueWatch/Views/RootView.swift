@@ -192,18 +192,41 @@ struct UnknownToComputerView: View {
 /// opens by holding the mode button.
 struct StatusLabel: View {
     @EnvironmentObject private var remote: RemoteCentral
+    /// The dot above the name, on up to two lines, for a narrow spot.
+    var compact = false
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 7, height: 7)
-            Text(verbatim: remote.current?.name ?? "Slidecue")
-                .font(.footnote.weight(.semibold))
-                .lineLimit(1)
+        Group {
+            if compact {
+                VStack(spacing: 3) {
+                    dot
+                    Text(verbatim: name)
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.7)
+                }
+            } else {
+                HStack(spacing: 5) {
+                    dot
+                    Text(verbatim: name)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                }
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+    }
+
+    private var dot: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
+    }
+
+    private var name: String {
+        remote.current?.name ?? "Slidecue"
     }
 
     private var color: Color {

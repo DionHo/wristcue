@@ -66,6 +66,7 @@ struct RemoteView: View {
                     .font(.title3.weight(.bold))
                 LinkStateLabel()
             }
+            .padding(.top, RemoteLayout.labelRoom)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .buttonStyle(PadButtonStyle(fill: Color.accentColor.opacity(remote.link == .ready ? 0.22 : 0.1), foreground: .accentColor))
@@ -79,6 +80,8 @@ struct RemoteView: View {
 /// content reaches the top edge, under the clock, so the top pad is as large as the watch
 /// allows. The PC's name sits inside that pad as a label that lets touches through.
 struct RemoteScreen<Content: View>: View {
+    /// The arrow keys show the name in their empty top-left cell instead.
+    var showsLabel = true
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -87,15 +90,22 @@ struct RemoteScreen<Content: View>: View {
                 .padding(.horizontal, 4)
                 .padding(.bottom, 4)
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
-            StatusLabel()
-                .padding(.leading, 12)
-                .allowsHitTesting(false)
+            if showsLabel {
+                StatusLabel()
+                    .padding(.leading, 12)
+                    .allowsHitTesting(false)
+            }
         }
         .overlay(alignment: .top) {
             WarningBanner()
         }
         .toolbar(.hidden, for: .navigationBar)
     }
+}
+
+enum RemoteLayout {
+    /// Kept free above what is centred in the top pad, for the PC's name.
+    static let labelRoom: CGFloat = 28
 }
 
 /// Remembers when a finger swiped left over the buttons, so that the button under it does
