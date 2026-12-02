@@ -11,6 +11,7 @@ mod debuglog;
 mod demo;
 mod keystore;
 mod strings;
+mod smooth;
 mod system;
 mod tray;
 mod ui;

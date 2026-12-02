@@ -108,7 +108,11 @@ Auth.mac      = HMAC(k_auth, "wristcue/v1/auth/watch" ‖ sid ‖ n_W ‖ n_PC)
 
 Hello → Challenge (or Unknown if the PC has no key for `watch_id`) → Auth → Ready. Both
 nonces are fresh, so session keys are new for every connection. Commands carry a counter
-that starts at 1 and must rise strictly; the PC refuses replays and frames before Auth.
+that starts at 1 and rises with every command. The PC accepts each counter once: above the
+highest seen, or up to 63 below it if not seen before (an anti-replay window as in IPsec,
+RFC 4303 §3.4.3; pointer moves go without response and can overtake commands that wait for
+one, and Windows may hand writes over on several threads). Older or repeated counters are
+refused as replays, as are frames before Auth.
 
 | Command | Bytes | Effect |
 |---|---|---|

@@ -165,7 +165,22 @@ blocks the paper hosts); details marked as such are unverified.
 ## Pointer jitter (2026-12-02)
 
 The owner reports an uneven, jittery pointer on the mouse pad, always somewhat, more so in
-the latest tests. Nothing measured yet. Watch 0.3.2 / PC 0.2.1 add measurements to the
+the latest tests.
+
+**Measured** (owner's Windows work PC, watch 0.3.2 / PC 0.2.1, 2026-12-02): moves reach the
+PC on a ~60 ms beat (median gap 56–59 ms, 90 % ≤ 61 ms, many 0–1 ms apart, the longest 120,
+180 or 240 ms), 6–18 a second; most watch frames carry 3+ touch events and the watch often
+finds the radio busy at its 30 Hz tick, its timer is never late. So cause 1 below is it, and
+the beat is most likely the connection interval (pings 69–194 ms fit). Cause 2 did not occur
+(0 resyncs). Cause 4 occurred: 13 refused commands in 30 s during a long upload of watch
+log lines, 2 otherwise. Also found: the edge zone added its speed per call of `flushMove`,
+which also runs whenever the radio is ready again, so edge motion ran up to 2.5 times too
+fast (461 frames in 6 s without a touch). Done in PC 0.2.2 / watch 0.3.3: smoothing on the
+PC (`app/src/smooth.rs`), a request for a shorter connection interval with the actual
+interval in the log (Windows 11 API, effect unknown), the replay window, the edge speed by
+elapsed time, no log upload during mouse use.
+
+The analysis before the measurement: Watch 0.3.2 / PC 0.2.1 add measurements to the
 debug logs: the PC's gaps between pointer moves and how often the pointer was not where our
 last move put it; the watch's touch events per frame, late timer fires and "radio busy".
 Possible causes along the path, most likely first:

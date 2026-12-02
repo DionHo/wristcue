@@ -80,6 +80,11 @@ const GERMAN: &[(&str, &str)] = &[
     ("Page Down / Page Up", "Bild ab / Bild auf"),
     ("Right / Left arrow", "Pfeil rechts / links"),
     ("Pointer speed", "Mausgeschwindigkeit"),
+    ("Smooth pointer", "Zeiger glätten"),
+    (
+        "Spreads the movement from the watch evenly; the pointer follows about 60 ms later.",
+        "Verteilt die Bewegung von der Uhr gleichmäßig; der Zeiger folgt etwa 60 ms später.",
+    ),
     ("Start with Windows", "Mit Windows starten"),
     ("Start at login", "Beim Anmelden starten"),
     ("Keep running in the tray when closed", "Beim Schließen im Tray weiterlaufen"),

@@ -47,6 +47,8 @@ pub struct Config {
     pub tray_on_close: bool,
     /// Writes `slidecue-debug.log` next to this file and asks watches for their lines.
     pub debug_log: bool,
+    /// Spreads pointer moves evenly over the time between radio exchanges (`smooth.rs`).
+    pub smooth_pointer: bool,
     /// Wayland: restore token of the RemoteDesktop portal.
     pub portal_token: Option<String>,
     pub watches: Vec<WatchEntry>,
@@ -62,6 +64,7 @@ impl Default for Config {
             autostart: false,
             tray_on_close: true,
             debug_log: false,
+            smooth_pointer: true,
             portal_token: None,
             watches: Vec::new(),
         }

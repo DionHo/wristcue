@@ -20,6 +20,7 @@ use wristcue_proto::{uuids, Button, ButtonAction, Command, KeyCode, PcFrame, Sta
 use crate::config::{self, Config, WatchEntry};
 use crate::debuglog::DebugLog;
 use crate::keystore::KeyStore;
+use crate::smooth::Smoother;
 use crate::strings::{tr, trf};
 
 const PAIRING_WINDOW: Duration = Duration::from_secs(120);
@@ -33,6 +34,11 @@ const NOTABLE_GAP: Duration = Duration::from_secs(12);
 const NOTABLE_PAUSE: Duration = Duration::from_secs(3);
 /// Pointer moves closer together than this belong to one stroke on the mouse pad.
 const MOVES_IN_A_ROW: Duration = Duration::from_millis(250);
+/// How often smoothed pointer movement is carried out. Windows wakes the thread only every
+/// 15.6 ms by default, so there it ends up at about 64 steps a second.
+const POINTER_STEP: Duration = Duration::from_millis(8);
+/// How long the controller waits for an event when there is nothing else to do.
+const IDLE_WAIT: Duration = Duration::from_millis(40);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BleState {
@@ -138,6 +144,8 @@ struct Client {
     /// pointer motion.
     last_move: Option<Instant>,
     move_gaps: Vec<u32>,
+    /// Commands that arrived after a newer one (accepted once, see `REPLAY_WINDOW`).
+    late: u32,
 }
 
 pub fn spawn(config: Config, shared: Arc<Mutex<UiState>>, commands: Receiver<UiCommand>, wake: Box<dyn Fn() + Send>) -> JoinHandle<()> {
@@ -160,6 +168,8 @@ pub fn spawn(config: Config, shared: Arc<Mutex<UiState>>, commands: Receiver<UiC
                 pairing_until: None,
                 pairing_client: None,
                 remainder: (0.0, 0.0),
+                smoother: Smoother::new(Instant::now()),
+                move_error: None,
                 last_move_error: Instant::now() - Duration::from_secs(10),
                 debug_log: None,
                 last_loop: Instant::now(),
@@ -184,6 +194,9 @@ struct Controller {
     pairing_client: Option<ClientId>,
     /// Fractions of pixels left over from scaling pointer movement.
     remainder: (f64, f64),
+    smoother: Smoother,
+    /// A failed pointer move, to be answered with the next move from the watch.
+    move_error: Option<Status>,
     last_move_error: Instant,
     debug_log: Option<DebugLog>,
     last_loop: Instant,
@@ -215,11 +228,13 @@ impl Controller {
                 self.trace(format!("the program was paused for {:.1} s (sleep?)", pause.as_secs_f64()));
             }
             self.last_loop = Instant::now();
-            match events.recv_timeout(Duration::from_millis(40)) {
+            let wait = if self.smoother.is_idle() { IDLE_WAIT } else { POINTER_STEP };
+            match events.recv_timeout(wait) {
                 Ok(event) => self.ble_event(event),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {}
             }
+            self.pump_pointer();
             self.housekeeping();
         }
     }
@@ -347,6 +362,10 @@ impl Controller {
                 self.config.tray_on_close = new.tray_on_close;
                 let debug_changed = new.debug_log != self.config.debug_log;
                 self.config.debug_log = new.debug_log;
+                self.config.smooth_pointer = new.smooth_pointer;
+                if !new.smooth_pointer {
+                    self.flush_pointer();
+                }
                 self.save_config();
                 if debug_changed {
                     self.set_debug_log(new.debug_log);
@@ -458,6 +477,7 @@ impl Controller {
                         moves: 0,
                         last_move: None,
                         move_gaps: Vec::new(),
+                        late: 0,
                     }
                 });
                 let gap = entry.last_seen.elapsed();
@@ -590,7 +610,20 @@ impl Controller {
             }
             WatchFrame::Command(raw) => {
                 let Some(Client { state: ClientState::Session(session), .. }) = self.clients.get_mut(client_id) else { return };
-                match session.open_command(&raw) {
+                let highest = session.highest_counter();
+                let opened = session.open_command(&raw);
+                if let Ok((counter, command)) = &opened {
+                    if *counter < highest {
+                        if let Some(client) = self.clients.get_mut(client_id) {
+                            client.late += 1;
+                        }
+                        // Moves and log lines are summed up in the 5 s line.
+                        if !matches!(command, Command::MouseMove { .. } | Command::Log(_)) {
+                            self.trace(format!("{}: #{counter} {command:?} arrived {} late", short_id(Some(client_id)), highest - counter));
+                        }
+                    }
+                }
+                match opened {
                     Ok((_, Command::Log(text))) => {
                         // Diagnostics from the watch; it never waits for an answer.
                         if let Some(log) = self.debug_log.as_mut() {
@@ -606,7 +639,7 @@ impl Controller {
                             }
                             client.last_move = Some(now);
                         }
-                        if let Some(status) = self.execute(Command::MouseMove { dx, dy }) {
+                        if let Some(status) = self.pointer_command(dx, dy) {
                             self.trace(format!("{}: #{counter} pointer move: {status:?}", short_id(Some(client_id))));
                             self.answer(client_id, counter, status);
                         }
@@ -658,6 +691,13 @@ impl Controller {
 
     /// Carries out a command. `None` means no result frame (pointer movement that worked).
     fn execute(&mut self, command: Command) -> Option<Status> {
+        if let Command::MouseMove { dx, dy } = command {
+            return self.pointer_command(dx, dy);
+        }
+        if matches!(command, Command::MouseButton { .. } | Command::Scroll { .. }) {
+            // A click lands where the pointer is headed, not where smoothing has got it to.
+            self.flush_pointer();
+        }
         let scheme: wristcue_input::KeyScheme = self.config.keys.into();
         let Some(injector) = self.injector.as_mut() else {
             return match command {
@@ -677,14 +717,7 @@ impl Controller {
                 KeyCode::Enter => Key::Enter,
                 KeyCode::Backspace => Key::Backspace,
             }),
-            Command::MouseMove { dx, dy } => {
-                // 5 = as sent; 1 = a fifth, 10 = double.
-                let factor = self.config.mouse_speed as f64 / 5.0;
-                let x = dx as f64 * factor + self.remainder.0;
-                let y = dy as f64 * factor + self.remainder.1;
-                self.remainder = (x - x.trunc(), y - y.trunc());
-                injector.pointer_move(x.trunc() as i32, y.trunc() as i32)
-            }
+            Command::MouseMove { .. } => unreachable!("handled above"),
             Command::MouseButton { button, action } => injector.button(
                 match button {
                     Button::Left => wristcue_input::MouseButton::Left,
@@ -707,32 +740,79 @@ impl Controller {
             (Command::MouseButton { button: Button::Right, .. }, Ok(())) => self.log("Right click"),
             _ => {}
         }
-        let status = match result {
+        Some(match result {
             Ok(()) => Status::Ok,
-            Err(e) => {
-                let status = match &e {
-                    InputError::TargetElevated => Status::Blocked,
-                    InputError::PermissionMissing => Status::PermissionMissing,
-                    InputError::Unavailable(_) => Status::InputUnavailable,
-                    InputError::Failed(_) => Status::Failed,
-                };
-                if e == InputError::PermissionMissing {
-                    self.injector = None;
-                    self.update_ui(|ui| ui.input = InputState::Error(InputError::PermissionMissing));
-                }
-                self.update_ui(|ui| ui.warning = Some((e, Instant::now())));
-                status
-            }
+            Err(e) => self.input_failed(e),
+        })
+    }
+
+    /// Shows an input error in the window and turns it into the status for the watch.
+    fn input_failed(&mut self, e: InputError) -> Status {
+        let status = match &e {
+            InputError::TargetElevated => Status::Blocked,
+            InputError::PermissionMissing => Status::PermissionMissing,
+            InputError::Unavailable(_) => Status::InputUnavailable,
+            InputError::Failed(_) => Status::Failed,
         };
-        if matches!(command, Command::MouseMove { .. }) {
-            // Movement is not answered unless something went wrong, and then at most once a
-            // second.
-            if status == Status::Ok || self.last_move_error.elapsed() < Duration::from_secs(1) {
-                return None;
-            }
-            self.last_move_error = Instant::now();
+        if e == InputError::PermissionMissing {
+            self.injector = None;
+            self.update_ui(|ui| ui.input = InputState::Error(InputError::PermissionMissing));
         }
+        self.update_ui(|ui| ui.warning = Some((e, Instant::now())));
+        status
+    }
+
+    /// A pointer move from the watch, carried out at once or handed to the smoother.
+    /// Movement is not answered unless something went wrong, and then at most once a second.
+    fn pointer_command(&mut self, dx: i16, dy: i16) -> Option<Status> {
+        if self.injector.is_none() {
+            return Some(Status::InputUnavailable);
+        }
+        // 5 = as sent; 1 = a fifth, 10 = double.
+        let factor = self.config.mouse_speed as f64 / 5.0;
+        let (x, y) = (dx as f64 * factor, dy as f64 * factor);
+        if self.config.smooth_pointer {
+            self.smoother.push(Instant::now(), x, y);
+            self.pump_pointer();
+        } else {
+            self.inject_move(x, y);
+        }
+        let status = self.move_error.take()?;
+        if self.last_move_error.elapsed() < Duration::from_secs(1) {
+            return None;
+        }
+        self.last_move_error = Instant::now();
         Some(status)
+    }
+
+    /// Carries out the smoothed movement that is due.
+    fn pump_pointer(&mut self) {
+        if self.smoother.is_idle() {
+            return;
+        }
+        let (x, y) = self.smoother.step(Instant::now());
+        self.inject_move(x, y);
+    }
+
+    fn flush_pointer(&mut self) {
+        let (x, y) = self.smoother.flush();
+        self.inject_move(x, y);
+    }
+
+    /// Moves the pointer by whole pixels, keeping the fractions for the next move.
+    fn inject_move(&mut self, x: f64, y: f64) {
+        let x = x + self.remainder.0;
+        let y = y + self.remainder.1;
+        self.remainder = (x - x.trunc(), y - y.trunc());
+        let (dx, dy) = (x.trunc() as i32, y.trunc() as i32);
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        let Some(injector) = self.injector.as_mut() else { return };
+        if let Err(e) = injector.pointer_move(dx, dy) {
+            let status = self.input_failed(e);
+            self.move_error = Some(status);
+        }
     }
 
     /// Sends a frame to one watch, in pieces the link can carry.
@@ -758,16 +838,21 @@ impl Controller {
         }
         if self.debug_log.is_some() && self.last_moves_line.elapsed() > Duration::from_secs(5) {
             self.last_moves_line = Instant::now();
-            let counts: Vec<(ClientId, u32, Vec<u32>)> = self
+            let counts: Vec<(ClientId, u32, Vec<u32>, u32)> = self
                 .clients
                 .iter_mut()
-                .filter(|(_, c)| c.moves > 0)
-                .map(|(id, c)| (id.clone(), std::mem::take(&mut c.moves), std::mem::take(&mut c.move_gaps)))
+                .filter(|(_, c)| c.moves > 0 || c.late > 0)
+                .map(|(id, c)| (id.clone(), std::mem::take(&mut c.moves), std::mem::take(&mut c.move_gaps), std::mem::take(&mut c.late)))
                 .collect();
             let resyncs = self.injector.as_mut().map(|i| i.take_resyncs()).unwrap_or_default();
-            for (id, moves, gaps) in counts {
+            let smoothing = if self.config.smooth_pointer {
+                format!("smoothed over {} ms", self.smoother.spread().as_millis())
+            } else {
+                "not smoothed".to_string()
+            };
+            for (id, moves, gaps, late) in counts {
                 self.trace(format!(
-                    "{}: {moves} pointer moves{}; pointer not where the last move put it: {} × not yet moved, {} × elsewhere",
+                    "{}: {moves} pointer moves{}; {late} commands arrived late; {smoothing}; pointer not where the last move put it: {} × not yet moved, {} × elsewhere",
                     short_id(Some(&id)),
                     gap_summary(gaps),
                     resyncs.stale,

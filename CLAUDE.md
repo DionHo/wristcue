@@ -70,8 +70,8 @@ before editing. Swift language mode 5.
 
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository).
-- Current versions: watch app 0.3.2 (TestFlight), PC app 0.2.1 (`Slidecue.exe` from the
-  Desktop workflow artifacts), probe 0.2.1. `main` = `a571875` (fast-forwarded on the owner's
+- Current versions: watch app 0.3.3 (TestFlight), PC app 0.2.2 (`Slidecue.exe` from the
+  Desktop workflow artifacts), probe 0.2.2. `main` = `a571875` (fast-forwarded on the owner's
   request; `main` holds no other commits). Watch 0.2.3+ and PC 0.1.3+ belong together (old
   PC + new watch = double acceleration); the arrow keys need PC 0.2.0 (older: "too old").
 - 2026-11-30, watch 0.3.0 / PC 0.2.0 (owner: "works as far as I can tell", incl. Ubuntu
@@ -100,6 +100,16 @@ before editing. Swift language mode 5.
   the watch, touch events per frame, late 30 Hz timer fires and "radio busy". Next: the owner
   sends a log; then likely a PC jitter buffer, per-touch sending, smoother gain, and an
   anti-replay window if "command refused: Replay" shows up.
+- 2026-12-02, watch 0.3.3 / PC 0.2.2, after the owner's log from the Windows work PC
+  "VWDEWOBCLWLSAN5" (findings in `docs/RESEARCH.md`, "Pointer jitter"): moves arrive on a
+  ~60 ms beat (connection interval, most likely), 6–18 a second. Changes: PC "Smooth pointer"
+  (on by default; `app/src/smooth.rs` spreads each move over 1.2 × the learnt gap, stepped
+  every 8 ms, ~15.6 ms on Windows; flushed before clicks and scrolls); Windows logs the
+  connection interval and asks for `ThroughputOptimized` (Windows 11 API; effect unknown);
+  `PcSession` accepts each counter once within 64 below the highest (late ones logged);
+  the watch's edge zone adds speed by elapsed time (it was per `flushMove` call, up to 2.5×
+  too fast; may now feel slower, speeds unchanged) and holds back log lines until the mouse
+  pad has rested 2 s, sending only the last 15 minutes after an app start. Not tried yet.
 - Arrow-key mode (watch 0.3.0): third mode via the bottom-right switch (slides → mouse →
   keys), up/down/left/right around Enter, Backspace bottom left, Double Tap = Enter, crown =
   up/down. Protocol: `Key` command `03` (fixtures updated).

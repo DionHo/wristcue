@@ -225,3 +225,39 @@ fn tampered_command_is_refused() {
     let (mut other, _) = PcSession::start_with(sid, array(&i["watch_id"]), 182, [9; 16], &key, &array(&i["pc_id"]), array(&i["pc_nonce"]));
     assert!(other.on_auth(sid, mac).is_err());
 }
+
+#[test]
+fn late_commands_are_accepted_once() {
+    let v = vectors();
+    let s = &v["session"];
+    let i = &s["inputs"];
+    let sid = array::<4>(&i["sid"]);
+    let watch_id = array::<8>(&i["watch_id"]);
+    let pc_id = array::<8>(&i["pc_id"]);
+    let key = array::<32>(&i["k_pair"]);
+    let (mut watch, hello) = WatchSession::hello(sid, watch_id, pc_id, key, 182, array(&i["watch_nonce"]));
+    let WatchFrame::Hello { nonce, .. } = WatchFrame::decode(&hello.encode()).unwrap() else { panic!() };
+    let (mut pc, challenge) = PcSession::start_with(sid, watch_id, 182, nonce, &key, &pc_id, array(&i["pc_nonce"]));
+    let PcFrame::Challenge { nonce: pc_nonce, mac, .. } = challenge else { panic!() };
+    let WatchFrame::Auth { mac, .. } = watch.on_challenge(pc_nonce, mac).unwrap() else { panic!() };
+    assert!(watch.on_ready(&pc.on_auth(sid, mac).unwrap().encode()));
+
+    let frames: Vec<Vec<u8>> = (0..100).map(|_| watch.command(Command::Ping).encode()).collect();
+    // Counters 1..=100. Out of order: 3 first, then 1 and 2 late, each once.
+    assert_eq!(pc.open_command(&frames[2]).unwrap().0, 3);
+    assert_eq!(pc.highest_counter(), 3);
+    assert_eq!(pc.open_command(&frames[0]).unwrap().0, 1);
+    assert_eq!(pc.open_command(&frames[1]).unwrap().0, 2);
+    for frame in &frames[0..3] {
+        assert_eq!(pc.open_command(frame), Err(SessionError::Replay));
+    }
+    // A jump ahead; counters within the window below it still count once, older ones not.
+    assert_eq!(pc.open_command(&frames[79]).unwrap().0, 80);
+    assert_eq!(pc.open_command(&frames[16]).unwrap().0, 17, "63 behind");
+    assert_eq!(pc.open_command(&frames[15]), Err(SessionError::Replay), "64 behind");
+    assert_eq!(pc.open_command(&frames[16]), Err(SessionError::Replay));
+    assert_eq!(pc.open_command(&frames[79]), Err(SessionError::Replay));
+    assert_eq!(pc.open_command(&frames[99]).unwrap().0, 100);
+    assert_eq!(pc.open_command(&frames[50]).unwrap().0, 51);
+    assert_eq!(pc.open_command(&frames[30]), Err(SessionError::Replay), "70 behind");
+}

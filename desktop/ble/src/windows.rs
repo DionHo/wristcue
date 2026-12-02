@@ -18,7 +18,10 @@ use windows::Devices::Bluetooth::GenericAttributeProfile::{
     GattServiceProviderAdvertisementStatusChangedEventArgs, GattServiceProviderAdvertisingParameters, GattSession,
     GattSessionStatus, GattSessionStatusChangedEventArgs, GattWriteOption, GattWriteRequestedEventArgs,
 };
-use windows::Devices::Bluetooth::{BluetoothAdapter, BluetoothError};
+use windows::Devices::Bluetooth::{
+    BluetoothAdapter, BluetoothError, BluetoothLEDevice, BluetoothLEPreferredConnectionParameters,
+    BluetoothLEPreferredConnectionParametersRequest, BluetoothLEPreferredConnectionParametersRequestStatus,
+};
 use windows::Devices::Enumeration::DeviceInformation;
 use windows::Devices::Radios::{Radio, RadioState};
 use windows::Foundation::TypedEventHandler;
@@ -102,7 +105,61 @@ impl Drop for WinPeripheral {
 /// link was lost). Holding a session does not keep the connection up (`MaintainConnection`
 /// stays off).
 #[derive(Clone, Default)]
-struct Sessions(Arc<Mutex<HashMap<ClientId, GattSession>>>);
+struct Sessions(Arc<Mutex<HashMap<ClientId, Tracked>>>);
+
+struct Tracked {
+    _session: GattSession,
+    /// Filled in from another thread once the device is found; dropped with the session,
+    /// which also withdraws the request for a shorter connection interval.
+    _tuning: Arc<Mutex<Option<LinkTuning>>>,
+}
+
+/// The connection interval: the watch (the central) chooses it, and pointer moves can only
+/// reach the PC once per interval. Logged, and a shorter one requested. The request API
+/// exists from Windows 11 on and is meant for connections the PC started; whether it works
+/// for ours, and whether the watch agrees, only the log can tell.
+struct LinkTuning {
+    _device: BluetoothLEDevice,
+    _request: Option<BluetoothLEPreferredConnectionParametersRequest>,
+}
+
+fn tune_link(client: &ClientId, events: &Sender<BleEvent>) -> windows::core::Result<LinkTuning> {
+    let device = BluetoothLEDevice::FromIdAsync(&HSTRING::from(client.as_str()))?.join()?;
+    let _ = events.send(BleEvent::Log(format!("{}: connection {}", short(client), connection_parameters(&device))));
+    let changed_events = events.clone();
+    let changed_client = client.clone();
+    device.ConnectionParametersChanged(&TypedEventHandler::new(move |sender: Ref<BluetoothLEDevice>, _args: Ref<windows::core::IInspectable>| {
+        if let Ok(device) = sender.ok() {
+            let _ = changed_events.send(BleEvent::Log(format!("{}: connection now {}", short(&changed_client), connection_parameters(device))));
+        }
+        Ok(())
+    }))?;
+    let request = BluetoothLEPreferredConnectionParameters::ThroughputOptimized().and_then(|p| device.RequestPreferredConnectionParameters(&p));
+    let note = match &request {
+        Ok(request) => match request.Status() {
+            Ok(s) if s == BluetoothLEPreferredConnectionParametersRequestStatus::Success => "accepted by Windows".to_string(),
+            Ok(s) if s == BluetoothLEPreferredConnectionParametersRequestStatus::DeviceNotAvailable => "device not available".into(),
+            Ok(s) if s == BluetoothLEPreferredConnectionParametersRequestStatus::AccessDenied => "access denied".into(),
+            Ok(s) => format!("status {}", s.0),
+            Err(e) => format!("status unknown ({})", e.message()),
+        },
+        Err(e) => format!("failed ({})", e.message()),
+    };
+    let _ = events.send(BleEvent::Log(format!("{}: asked for a shorter connection interval: {note}", short(client))));
+    Ok(LinkTuning { _device: device, _request: request.ok() })
+}
+
+fn connection_parameters(device: &BluetoothLEDevice) -> String {
+    match device.GetConnectionParameters() {
+        Ok(p) => format!(
+            "interval {} ms, peripheral latency {}, supervision timeout {} ms",
+            p.ConnectionInterval().map(|i| format!("{:.2}", f64::from(i) * 1.25)).unwrap_or("?".into()),
+            p.ConnectionLatency().map(|l| l.to_string()).unwrap_or("?".into()),
+            p.LinkTimeout().map(|t| (u32::from(t) * 10).to_string()).unwrap_or("?".into()),
+        ),
+        Err(e) => format!("parameters not available ({})", e.message()),
+    }
+}
 
 impl Sessions {
     /// Starts watching the session of `client` if it is new.
@@ -144,7 +201,22 @@ impl Sessions {
         let pdu = session.MaxPduSize().map(|s| s.to_string()).unwrap_or("?".into());
         let note = if registered.is_err() { "; status changes not available" } else { "" };
         let _ = events.send(BleEvent::Log(format!("{}: watching GATT session ({state}, ATT MTU {pdu}){note}", short(client))));
-        known.insert(client.clone(), session);
+        let tuning: Arc<Mutex<Option<LinkTuning>>> = Arc::default();
+        known.insert(client.clone(), Tracked { _session: session, _tuning: tuning.clone() });
+        // Finding the device blocks; not in a Bluetooth event handler.
+        let tune_events = events.clone();
+        let tune_client = client.clone();
+        thread::spawn(move || {
+            unsafe {
+                let _ = RoInitialize(RO_INIT_MULTITHREADED);
+            }
+            match tune_link(&tune_client, &tune_events) {
+                Ok(link) => *tuning.lock().unwrap() = Some(link),
+                Err(e) => {
+                    let _ = tune_events.send(BleEvent::Log(format!("{}: connection interval not available ({})", short(&tune_client), e.message())));
+                }
+            }
+        });
     }
 }
 

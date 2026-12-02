@@ -122,6 +122,11 @@ final class RemoteCentral: NSObject, ObservableObject {
         /// Diagnostics lines sent to the PC per second, and the most sent after a reconnect.
         static let logLinesPerTick = 4
         static let logBacklog = 150
+        /// Older lines are not sent: they would only crowd the radio after an app start.
+        static let logBacklogAge: TimeInterval = 15 * 60
+        /// No diagnostics lines go out until the mouse pad has rested this long, so they
+        /// don't take radio time from pointer movement.
+        static let logPauseAfterMouse: TimeInterval = 2
         /// How long another paired PC is left alone before its info is read again.
         static let skipFor: TimeInterval = 120
     }
@@ -196,6 +201,9 @@ final class RemoteCentral: NSObject, ObservableObject {
     private var pendingMove = (dx: 0.0, dy: 0.0)
     /// Pointer speed from the mouse pad's edge zone, in units per second, added every tick.
     private var edgeVelocity = (dx: 0.0, dy: 0.0)
+    /// When the edge velocity was last added to the pending movement.
+    private var lastEdgeStep: Date?
+    private var lastMouseActivity = Date.distantPast
     private var mouseStats = MouseStats()
 
     /// What the mouse pad did over the last few seconds, for the diagnostics log: whether
@@ -438,6 +446,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         pendingMove.dx += dx
         pendingMove.dy += dy
         let now = Date()
+        lastMouseActivity = now
         if let last = mouseStats.lastTouch, now.timeIntervalSince(last) < 0.25 {
             mouseStats.longestTouchGap = max(mouseStats.longestTouchGap, now.timeIntervalSince(last))
         }
@@ -450,9 +459,16 @@ final class RemoteCentral: NSObject, ObservableObject {
     /// Keeps the pointer moving at this speed (units per second) while the finger rests in
     /// the mouse pad's edge zone; zero stops it.
     func setEdgeVelocity(dx: Double, dy: Double) {
+        let wasMoving = edgeVelocity.dx != 0 || edgeVelocity.dy != 0
         edgeVelocity = (dx, dy)
         if dx != 0 || dy != 0 {
+            if !wasMoving {
+                lastEdgeStep = Date()
+            }
+            lastMouseActivity = Date()
             startMouseTimer()
+        } else {
+            lastEdgeStep = nil
         }
     }
 
@@ -489,8 +505,16 @@ final class RemoteCentral: NSObject, ObservableObject {
     }
 
     private func flushMove() {
-        pendingMove.dx += edgeVelocity.dx * Timing.mouseInterval
-        pendingMove.dy += edgeVelocity.dy * Timing.mouseInterval
+        // By the time that passed, not per call: this also runs whenever the radio is ready
+        // again, which made the edge speed depend on the radio (up to 2.5 times as fast).
+        if edgeVelocity.dx != 0 || edgeVelocity.dy != 0 {
+            let now = Date()
+            let elapsed = min(now.timeIntervalSince(lastEdgeStep ?? now), 0.1)
+            lastEdgeStep = now
+            pendingMove.dx += edgeVelocity.dx * elapsed
+            pendingMove.dy += edgeVelocity.dy * elapsed
+            lastMouseActivity = now
+        }
         let dx = pendingMove.dx.rounded(.towardZero)
         let dy = pendingMove.dy.rounded(.towardZero)
         guard dx != 0 || dy != 0 else {
@@ -502,6 +526,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         guard let active, let rx = active.rx, let session, link == .ready else {
             pendingMove = (0, 0)
             edgeVelocity = (0, 0)
+            lastEdgeStep = nil
             stopMouseTimer()
             return
         }
@@ -556,8 +581,11 @@ final class RemoteCentral: NSObject, ObservableObject {
     /// Sends diagnostics lines the PC has not had yet, a few per second, so they never crowd
     /// out commands. Not answered and not counted as pending.
     private func uploadDiagnostics() {
-        guard diagnosticsWanted, let session, link == .ready else { return }
-        for entry in diagnostics.entries(after: uploadedThrough, limit: Timing.logBacklog).prefix(Timing.logLinesPerTick) {
+        guard diagnosticsWanted, let session, link == .ready,
+              Date().timeIntervalSince(lastMouseActivity) > Timing.logPauseAfterMouse else { return }
+        let cutoff = Date().addingTimeInterval(-Timing.logBacklogAge)
+        let due = diagnostics.entries(after: uploadedThrough, limit: Timing.logBacklog).filter { $0.time > cutoff }
+        for entry in due.prefix(Timing.logLinesPerTick) {
             guard let frame = try? session.commandFrame(.log(entry.line)) else { return }
             write(frame)
             uploadedThrough = entry.id
@@ -593,6 +621,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         pending.removeAll()
         pendingMove = (0, 0)
         edgeVelocity = (0, 0)
+        lastEdgeStep = nil
         stopMouseTimer()
     }
 

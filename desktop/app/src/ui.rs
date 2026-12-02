@@ -502,6 +502,8 @@ impl SlidecueApp {
                 ui.add(egui::Slider::new(&mut draft.mouse_speed, 1..=10));
                 ui.end_row();
             });
+            ui.checkbox(&mut draft.smooth_pointer, tr("Smooth pointer"))
+                .on_hover_text(tr("Spreads the movement from the watch evenly; the pointer follows about 60 ms later."));
             let autostart_label = if cfg!(windows) { tr("Start with Windows") } else { tr("Start at login") };
             let mut autostart = draft.autostart;
             if ui.checkbox(&mut autostart, autostart_label).changed() {

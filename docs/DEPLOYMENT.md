@@ -212,3 +212,10 @@ Bewegungen ankommen, und wie oft der Zeiger nicht da stand, wo ihn die letzte Be
 hingesetzt hat) und eine von der Uhr („mouse pad …“: Touch-Ereignisse pro Paket, verspäteter
 Takt, Funk belegt). Zum Vergleich gern einmal mit und einmal ohne Debug-Protokoll fühlen: Die
 Protokollzeilen der Uhr belegen selbst etwas Funkzeit.
+
+Ab PC 0.2.2 / Uhr 0.3.3: In den Einstellungen glättet **Zeiger glätten** (an) die Bewegung,
+der Zeiger folgt dafür etwa 60 ms später; zum Vergleich ausschalten. Im Protokoll steht beim
+Verbinden „connection interval … ms“ (wie oft die Uhr Daten schicken kann) und „asked for a
+shorter connection interval: …“ (ob Windows um ein kürzeres bitten konnte); ändert es sich,
+folgt „connection now …“. Die Uhr schickt ihre Protokollzeilen erst, wenn das Mauspad 2 s
+ruht, und nach dem Start nur die der letzten 15 Minuten.

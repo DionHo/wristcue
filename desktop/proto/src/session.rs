@@ -19,6 +19,13 @@ pub enum SessionError {
     Malformed,
 }
 
+/// Commands may arrive a little out of order: pointer movement goes without response and can
+/// overtake commands that wait for one on the watch, and Windows may hand writes over on
+/// several threads. Each counter is therefore accepted once if it is at most this far below
+/// the highest seen, and refused if older or seen before: the anti-replay window of IPsec
+/// (RFC 4303, section 3.4.3).
+pub const REPLAY_WINDOW: u32 = 64;
+
 pub struct PcSession {
     pub sid: Sid,
     pub watch_id: WatchId,
@@ -27,7 +34,11 @@ pub struct PcSession {
     watch_nonce: Nonce,
     pc_nonce: Nonce,
     ready: bool,
+    /// The highest counter accepted.
     last_counter: u32,
+    /// Bit i set: counter `last_counter - i` was accepted (bit 0 is `last_counter`). Counter
+    /// 0 is never valid, so it starts as seen.
+    seen: u64,
 }
 
 impl PcSession {
@@ -40,7 +51,7 @@ impl PcSession {
     pub fn start_with(sid: Sid, watch_id: WatchId, max_payload: u16, watch_nonce: Nonce, key: &[u8; 32], pc_id: &PcId, pc_nonce: Nonce) -> (Self, PcFrame) {
         let keys = crypto::session_keys(key, &watch_nonce, &pc_nonce, &watch_id, pc_id);
         let mac = crypto::auth_pc_mac(&keys.auth, &sid, &watch_nonce, &pc_nonce);
-        let session = Self { sid, watch_id, max_payload, keys, watch_nonce, pc_nonce, ready: false, last_counter: 0 };
+        let session = Self { sid, watch_id, max_payload, keys, watch_nonce, pc_nonce, ready: false, last_counter: 0, seen: 1 };
         (session, PcFrame::Challenge { sid, nonce: pc_nonce, mac })
     }
 
@@ -78,11 +89,26 @@ impl PcSession {
         }
         let counter = u32::from_le_bytes(body[2..6].try_into().unwrap());
         if counter <= self.last_counter {
-            return Err(SessionError::Replay);
+            let behind = self.last_counter - counter;
+            if behind >= REPLAY_WINDOW || self.seen & (1 << behind) != 0 {
+                return Err(SessionError::Replay);
+            }
         }
         let command = Command::decode(&body[6..]).ok_or(SessionError::Malformed)?;
-        self.last_counter = counter;
+        if counter > self.last_counter {
+            let ahead = counter - self.last_counter;
+            self.seen = if ahead >= 64 { 0 } else { self.seen << ahead };
+            self.seen |= 1;
+            self.last_counter = counter;
+        } else {
+            self.seen |= 1 << (self.last_counter - counter);
+        }
         Ok((counter, command))
+    }
+
+    /// The highest counter accepted so far; a command below it arrived late.
+    pub fn highest_counter(&self) -> u32 {
+        self.last_counter
     }
 
     pub fn result(&self, counter: u32, status: Status) -> PcFrame {
