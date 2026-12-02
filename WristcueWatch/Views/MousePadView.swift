@@ -14,28 +14,27 @@ struct MousePadView: View {
     @State private var gesture = TouchpadGesture()
 
     var body: some View {
-        VStack(spacing: 6) {
-            pad
-            HStack(spacing: 6) {
-                Button {
-                    remote.click(.right)
-                } label: {
-                    Text("Right click")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .buttonStyle(PadButtonStyle(fill: Color.gray.opacity(0.3), foreground: .primary))
+        RemoteScreen {
+            VStack(spacing: 6) {
+                pad
+                HStack(spacing: 6) {
+                    Button {
+                        guard SwipeGuard.shared.allowsTap else { return }
+                        remote.click(.right)
+                    } label: {
+                        Text("Right click")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .buttonStyle(PadButtonStyle(fill: Color.gray.opacity(0.3), foreground: .primary))
 
-                ModeButton()
-                    .frame(width: 52)
+                    ModeButton()
+                        .frame(width: 52)
+                }
+                .frame(height: 48)
+                // Only here: on the pad a swipe moves the pointer.
+                .swipeLeftOpensComputers()
             }
-            .frame(height: 48)
-        }
-        .padding(.horizontal, 4)
-        .padding(.bottom, 4)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .overlay(alignment: .top) {
-            WarningBanner()
         }
         .focusable()
         .focused($crownFocused)
@@ -49,11 +48,6 @@ struct MousePadView: View {
         .onAppear {
             crownFocused = true
             crownStep = Int(crown.rounded())
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                StatusLabel()
-            }
         }
     }
 

@@ -116,7 +116,7 @@ struct TipsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Hold the button at the bottom right to get here: computers and settings.")
+                Text("Swipe left over the buttons to get here (on the mouse pad, over the buttons below it).")
                     .font(.footnote)
                 Text("Before the talk")
                     .font(.headline)

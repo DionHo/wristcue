@@ -70,7 +70,7 @@ before editing. Swift language mode 5.
 
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository).
-- Current versions: watch app 0.3.4 (TestFlight), PC app 0.2.2 (`Slidecue.exe` from the
+- Current versions: watch app 0.3.5 (TestFlight), PC app 0.2.2 (`Slidecue.exe` from the
   Desktop workflow artifacts), probe 0.2.2. `main` = `a571875` (fast-forwarded on the owner's
   request; `main` holds no other commits). Watch 0.2.3+ and PC 0.1.3+ belong together (old
   PC + new watch = double acceleration); the arrow keys need PC 0.2.0 (older: "too old").
@@ -114,8 +114,12 @@ before editing. Swift language mode 5.
   after the PC's request (it stayed there; the earlier log had a ~60 ms beat); moves arrive
   with a 40 ms median gap, no late commands.
 - Watch 0.3.4: the PC name at the top is a label only (`StatusLabel`); the owner hit the old
-  link by accident. Holding the mode button (0.5 s) opens Computers (`openComputers`
-  environment action from `RootView`); the crown press can't be used (watchOS leaves the app).
+  link by accident. Holding the mode button opened Computers. Watch 0.3.5, on the owner's
+  wish: the remote screens hide the navigation bar and their top pad reaches the top edge
+  (`RemoteScreen`), the PC name inside it (touches pass through); a swipe left over the
+  buttons opens Computers (`swipeLeftOpensComputers`, `openComputers` environment action from
+  `RootView`; not on the mouse pad itself), `SwipeGuard` keeps the button under the finger
+  from firing; the long press is gone. The crown press can't be used (watchOS leaves the app).
 - Arrow-key mode (watch 0.3.0): third mode via the bottom-right switch (slides → mouse →
   keys), up/down/left/right around Enter, Backspace bottom left, Double Tap = Enter, crown =
   up/down. Protocol: `Key` command `03` (fixtures updated).

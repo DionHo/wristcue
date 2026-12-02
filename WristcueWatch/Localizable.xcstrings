@@ -261,26 +261,6 @@
         }
       }
     },
-    "Hold for computers and settings": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Halten für PCs und Einstellungen"
-          }
-        }
-      }
-    },
-    "Hold the button at the bottom right to get here: computers and settings.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Taste unten rechts halten, um hierher zu kommen: PCs und Einstellungen."
-          }
-        }
-      }
-    },
     "Keep awake": {
       "localizations": {
         "de": {
@@ -583,6 +563,16 @@
     },
     "Slidecue": {
       "shouldTranslate": false
+    },
+    "Swipe left over the buttons to get here (on the mouse pad, over the buttons below it).": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Über den Tasten nach links wischen, um hierher zu kommen (beim Mauspad über den Tasten darunter)."
+          }
+        }
+      }
     },
     "Swipe left to forget a computer.": {
       "localizations": {

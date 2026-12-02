@@ -13,46 +13,45 @@ struct KeysView: View {
 
     var body: some View {
         // Three equal columns, so the arrows line up as a cross around Enter.
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Color.clear
-                key(.up, symbol: "chevron.up", label: "Up")
-                Color.clear
-            }
-            HStack(spacing: 6) {
-                key(.left, symbol: "chevron.left", label: "Left")
-                Button {
-                    remote.key(.enter)
-                } label: {
-                    VStack(spacing: 0) {
-                        Image(systemName: "return")
-                            .font(.title2.weight(.bold))
-                        if remote.link != .ready {
-                            Image(systemName: "antenna.radiowaves.left.and.right")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        RemoteScreen {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Color.clear
+                    key(.up, symbol: "chevron.up", label: "Up")
+                    Color.clear
                 }
-                .buttonStyle(PadButtonStyle(fill: Color.accentColor.opacity(remote.link == .ready ? 0.22 : 0.1), foreground: .accentColor))
-                // Double Tap (watchOS 11+, wrist raised) presses this button.
-                .handGestureShortcut(.primaryAction)
-                .accessibilityLabel("Enter")
-                key(.right, symbol: "chevron.right", label: "Right")
+                HStack(spacing: 6) {
+                    key(.left, symbol: "chevron.left", label: "Left")
+                    Button {
+                        guard SwipeGuard.shared.allowsTap else { return }
+                        remote.key(.enter)
+                    } label: {
+                        VStack(spacing: 0) {
+                            Image(systemName: "return")
+                                .font(.title2.weight(.bold))
+                            if remote.link != .ready {
+                                Image(systemName: "antenna.radiowaves.left.and.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .buttonStyle(PadButtonStyle(fill: Color.accentColor.opacity(remote.link == .ready ? 0.22 : 0.1), foreground: .accentColor))
+                    // Double Tap (watchOS 11+, wrist raised) presses this button.
+                    .handGestureShortcut(.primaryAction)
+                    .accessibilityLabel("Enter")
+                    key(.right, symbol: "chevron.right", label: "Right")
+                }
+                HStack(spacing: 6) {
+                    key(.backspace, symbol: "delete.left", label: "Backspace")
+                    key(.down, symbol: "chevron.down", label: "Down")
+                    ModeButton()
+                }
+                .frame(height: 48)
             }
-            HStack(spacing: 6) {
-                key(.backspace, symbol: "delete.left", label: "Backspace")
-                key(.down, symbol: "chevron.down", label: "Down")
-                ModeButton()
-            }
-            .frame(height: 48)
-        }
-        .padding(.horizontal, 4)
-        .padding(.bottom, 4)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .overlay(alignment: .top) {
-            WarningBanner()
+            .contentShape(Rectangle())
+            .swipeLeftOpensComputers()
         }
         .focusable(crownEnabled)
         .focused($crownFocused)
@@ -68,15 +67,11 @@ struct KeysView: View {
             crownFocused = crownEnabled
             crownStep = Int(crown.rounded())
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                StatusLabel()
-            }
-        }
     }
 
     private func key(_ code: KeyCode, symbol: String, label: LocalizedStringKey) -> some View {
         Button {
+            guard SwipeGuard.shared.allowsTap else { return }
             remote.key(code)
         } label: {
             Image(systemName: symbol)

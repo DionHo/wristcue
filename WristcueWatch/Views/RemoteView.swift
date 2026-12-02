@@ -1,5 +1,4 @@
 import SwiftUI
-import WatchKit
 
 /// The presentation remote: a big Next button (tap, Double Tap, or the crown forward), a
 /// smaller Back button (or the crown backward) and the switch to the mouse pad.
@@ -11,45 +10,28 @@ struct RemoteView: View {
     @State private var crownStep = 0
 
     var body: some View {
-        VStack(spacing: 6) {
-            Button {
-                remote.next()
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 46, weight: .bold))
-                    Text("Next")
-                        .font(.title3.weight(.bold))
-                    LinkStateLabel()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .buttonStyle(PadButtonStyle(fill: Color.accentColor.opacity(remote.link == .ready ? 0.22 : 0.1), foreground: .accentColor))
-            // Double Tap (watchOS 11+, wrist raised) presses this button.
-            .handGestureShortcut(.primaryAction)
-            .accessibilityLabel("Next slide")
+        RemoteScreen {
+            VStack(spacing: 6) {
+                nextButton
+                HStack(spacing: 6) {
+                    Button {
+                        guard SwipeGuard.shared.allowsTap else { return }
+                        remote.previous()
+                    } label: {
+                        Label("Back", systemImage: "chevron.left")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .buttonStyle(PadButtonStyle(fill: Color.gray.opacity(0.3), foreground: .primary))
+                    .accessibilityLabel("Previous slide")
 
-            HStack(spacing: 6) {
-                Button {
-                    remote.previous()
-                } label: {
-                    Label("Back", systemImage: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ModeButton()
+                        .frame(width: 52)
                 }
-                .buttonStyle(PadButtonStyle(fill: Color.gray.opacity(0.3), foreground: .primary))
-                .accessibilityLabel("Previous slide")
-
-                ModeButton()
-                    .frame(width: 52)
+                .frame(height: 48)
             }
-            .frame(height: 48)
-        }
-        .padding(.horizontal, 4)
-        .padding(.bottom, 4)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .overlay(alignment: .top) {
-            WarningBanner()
+            .contentShape(Rectangle())
+            .swipeLeftOpensComputers()
         }
         .focusable(crownEnabled)
         .focused($crownFocused)
@@ -70,56 +52,130 @@ struct RemoteView: View {
             crownFocused = crownEnabled
             crownStep = Int(crown.rounded())
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                StatusLabel()
+    }
+
+    private var nextButton: some View {
+        Button {
+            guard SwipeGuard.shared.allowsTap else { return }
+            remote.next()
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 46, weight: .bold))
+                Text("Next")
+                    .font(.title3.weight(.bold))
+                LinkStateLabel()
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .buttonStyle(PadButtonStyle(fill: Color.accentColor.opacity(remote.link == .ready ? 0.22 : 0.1), foreground: .accentColor))
+        // Double Tap (watchOS 11+, wrist raised) presses this button.
+        .handGestureShortcut(.primaryAction)
+        .accessibilityLabel("Next slide")
+    }
+}
+
+/// A remote screen that uses the whole display: the navigation bar is hidden and the
+/// content reaches the top edge, under the clock, so the top pad is as large as the watch
+/// allows. The PC's name sits inside that pad as a label that lets touches through.
+struct RemoteScreen<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            content
+                .padding(.horizontal, 4)
+                .padding(.bottom, 4)
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
+            StatusLabel()
+                .padding(.leading, 12)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .top) {
+            WarningBanner()
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+/// Remembers when a finger swiped left over the buttons, so that the button under it does
+/// not also fire when the finger lifts.
+final class SwipeGuard {
+    static let shared = SwipeGuard()
+    private var swipedAt = Date.distantPast
+
+    func noteSwipe() {
+        swipedAt = Date()
+    }
+
+    var allowsTap: Bool {
+        Date().timeIntervalSince(swipedAt) > 0.5
+    }
+}
+
+extension View {
+    /// Swiping left over these buttons opens the computer list and the settings, the way a
+    /// watch app's next page is reached. Not on the mouse pad itself, where a swipe moves
+    /// the pointer.
+    func swipeLeftOpensComputers() -> some View {
+        modifier(SwipeLeftOpensComputers())
+    }
+}
+
+private struct SwipeLeftOpensComputers: ViewModifier {
+    @Environment(\.openComputers) private var openComputers
+
+    func body(content: Content) -> some View {
+        content.simultaneousGesture(
+            DragGesture(minimumDistance: 20)
+                .onChanged { value in
+                    if Self.isSwipeLeft(value.translation) {
+                        SwipeGuard.shared.noteSwipe()
+                    }
+                }
+                .onEnded { value in
+                    guard Self.isSwipeLeft(value.translation) else { return }
+                    SwipeGuard.shared.noteSwipe()
+                    openComputers()
+                }
+        )
+    }
+
+    /// Mostly sideways and far enough that it was no sloppy tap; a slightly slipping finger
+    /// still presses the button.
+    private static func isSwipeLeft(_ translation: CGSize) -> Bool {
+        translation.width <= -30 && abs(translation.width) > 1.5 * abs(translation.height)
     }
 }
 
 /// The switch at the bottom right of every mode: slides → mouse pad → (arrow keys, if
 /// switched on) → slides. It shows where it leads, in the same place on every screen, so
-/// tapping the same spot steps through the modes. Holding it opens the computer list and
-/// the settings, which have no button of their own on these screens: one at the top was
-/// too easy to hit by accident, and pressing the crown always leaves the app.
+/// tapping the same spot steps through the modes. The computer list has no button on these
+/// screens (one at the top was hit by accident, and the crown press always leaves the
+/// app): a swipe left over the buttons opens it, and VoiceOver offers it here.
 struct ModeButton: View {
     @EnvironmentObject private var remote: RemoteCentral
     @Environment(\.openComputers) private var openComputers
     @AppStorage("keys.enabled") private var keysEnabled = false
-    @State private var pressed = false
 
     private var destination: RemoteMode {
         remote.mode.next(keysEnabled: keysEnabled)
     }
 
     var body: some View {
-        // Not a Button: its action would also run when a long press ends.
-        Image(systemName: symbol)
-            .font(.title3)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(destination == .slides ? Color.accentColor : Color.primary)
-            .background(fill.opacity(pressed ? 0.6 : 1), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .onTapGesture {
-                remote.cycleMode()
-            }
-            .onLongPressGesture(minimumDuration: 0.5) {
-                WKInterfaceDevice.current().play(.click)
-                openComputers()
-            } onPressingChanged: { isPressing in
-                pressed = isPressing
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label)
-            .accessibilityHint("Hold for computers and settings")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                remote.cycleMode()
-            }
-            .accessibilityAction(named: Text("Computers and settings")) {
-                openComputers()
-            }
+        Button {
+            guard SwipeGuard.shared.allowsTap else { return }
+            remote.cycleMode()
+        } label: {
+            Image(systemName: symbol)
+                .font(.title3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(PadButtonStyle(fill: fill, foreground: destination == .slides ? .accentColor : .primary))
+        .accessibilityLabel(label)
+        .accessibilityAction(named: Text("Computers and settings")) {
+            openComputers()
+        }
     }
 
     private var symbol: String {

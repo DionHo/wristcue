@@ -95,9 +95,14 @@ else before relying on it.
 |---|---|
 | Welcome | "No computer paired yet", Pair computer |
 | Pairing | PCs with an open pairing window (picked automatically if only one), then the code, attempts left, result |
-| Slides | status label (PC name, green/yellow/red; not a button, it was hit by accident), big Next, Back, mode switch (to the mouse pad; held: Computers) |
-| Mouse pad | touch area, right click, mode switch (to the arrow keys if on, else slides; held: Computers) |
-| Arrow keys | up, down, left, right around Enter, Backspace, mode switch (back to slides; held: Computers) |
+| Slides | big Next up to the top edge (navigation bar hidden) with the PC name inside as a label (green/yellow/red dot; it was a button and got hit by accident), Back, mode switch (to the mouse pad) |
+| Mouse pad | touch area up to the top edge with the PC name, right click, mode switch (to the arrow keys if on, else slides) |
+| Arrow keys | up, down, left, right around Enter, Backspace, mode switch (back to slides) |
+
+Computers opens with a swipe left over the buttons of these screens (not on the mouse pad
+itself, where a swipe moves the pointer); the button under the finger does not fire then.
+The crown press can't be used (watchOS always leaves the app), a long press on the mode
+button was the owner's second choice.
 | Computers | paired PCs (switch, swipe to forget), pair another, settings (crown, arrow keys, keep awake), tips, diagnostics |
 
 The link exists while the app is active or inactive (wrist down, dimmed); in the background
