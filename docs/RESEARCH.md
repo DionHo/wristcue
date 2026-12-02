@@ -161,3 +161,56 @@ blocks the paper hosts); details marked as such are unverified.
   [forum](https://developer.apple.com/forums/thread/711751)).
 - **Inertia** (a flick keeps the pointer gliding until the finger touches again) is standard
   for scrolling; for the pointer itself no established default was found.
+
+## Pointer jitter (2026-12-02)
+
+The owner reports an uneven, jittery pointer on the mouse pad, always somewhat, more so in
+the latest tests. Nothing measured yet. Watch 0.3.2 / PC 0.2.1 add measurements to the
+debug logs: the PC's gaps between pointer moves and how often the pointer was not where our
+last move put it; the watch's touch events per frame, late timer fires and "radio busy".
+Possible causes along the path, most likely first:
+
+1. **Nothing evens out timing.** Touch events (about 60 Hz, main thread) are summed and sent
+   by a 30 Hz timer that is not in step with them. A frame then carries one, two or three
+   touch events' worth of movement even when the finger moves steadily. Each frame waits for
+   the next connection event of the radio link. The interval is chosen by the watch (as the
+   central) and is not visible to the app. Apple's guidelines require at least 15 ms
+   ([Silicon Labs summary](https://docs.silabs.com/bluetooth/8.3.0/mobile-apps-suitable-connection-parameters),
+   [Apple QA1931](https://developer.apple.com/library/archive/qa/qa1931/_index.html)); 30 ms
+   is often quoted as Apple's default (unverified). The PC then applies each move the moment
+   it arrives. Every irregularity on the way shows up directly as uneven pointer steps, and
+   30 updates a second are visible steps on a 60–144 Hz screen.
+   Fix: a short jitter buffer on the PC that plays the received movement out evenly at a
+   higher rate (costs about one frame, ~30 ms, of latency). On the watch, send per touch
+   event instead of a fixed timer.
+2. **Windows: stale pointer position (unverified).** `pointer_move` reads `GetCursorPos`
+   and places the pointer absolutely. When two moves arrive within a millisecond (one
+   connection event), the second read may still return the position before the first move.
+   There are indirect reports that the cursor position lags injected input
+   ([Wine](https://www.winehq.org/pipermail/wine-devel/2006-November/052654.html),
+   [Blender](https://developer.blender.org/rBa3a9459050a96e75138b3441c069898f211f179c));
+   no Microsoft statement was found. `PointerTrack` then starts from the old position, and
+   the previous step is lost. The PC log's "× not yet moved" counts exactly this case.
+   Fix: keep going from our own position in that case.
+3. **Noisy gain.** The gain (1.6 → 9) follows a speed estimated mostly from the latest
+   touch interval (weight 0.6). Uneven touch timestamps make it jump in the middle range by
+   roughly ±25 % per event. A sample with a large dx also gets a large gain, which amplifies
+   the noise. Fix: smooth the speed over a fixed time (e.g. 50–80 ms) rather than per event.
+4. **Commands out of order.** The session accepts only rising counters (`Replay`
+   otherwise). Movement goes without response, everything else (clicks, scroll, pings,
+   diagnostics lines) with response. CoreBluetooth sends only one write with response at a
+   time and queues the rest, while writes without response may overtake them (not
+   documented). Windows raises `WriteRequested` on thread-pool threads, possibly in
+   parallel. A frame that loses the race is refused: a lost move, or a lost click/press.
+   The PC log shows these as "command refused: Replay". Fix if seen: an anti-replay window
+   (accept each counter once within the last 64, as in IPsec, RFC 4303 §3.4.3).
+5. **Edge zone inside the pad.** The 10 pt band runs along the display's edges, and the pad
+   ends 4 pt from them, so the outer 6 pt on the left and right of the pad belong to the
+   band. A stroke near the sides switches edge motion on and off (felt as a click each
+   time).
+6. **More traffic in the latest tests.** With the debug log on, the watch sends 4 log lines
+   a second with response, plus a ping every 10 s. This takes radio time from movement
+   ("radio busy" counts it) and makes item 4 more likely.
+7. **Ubuntu/Wayland:** the portal moves relatively; whether GNOME accelerates that is
+   unknown. X11 queries the pointer after each move on the same connection, so item 2
+   should not occur there.

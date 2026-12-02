@@ -564,22 +564,22 @@
         }
       }
     },
+    "Switch them on in the settings: the button at the bottom right then steps through slides, mouse pad and arrow keys. With the arrow keys, Double Tap presses Enter and the crown sends up and down.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In den Einstellungen einschalten: Die Taste unten rechts wechselt dann zwischen Folien, Mauspad und Pfeiltasten. Bei den Pfeiltasten drückt Double Tap die Eingabetaste, die Krone sendet hoch und runter."
+          }
+        }
+      }
+    },
     "Target window runs as administrator – keys are blocked": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Zielfenster läuft als Administrator – Tasten werden blockiert"
-          }
-        }
-      }
-    },
-    "The button at the bottom right steps through slides, mouse pad and arrow keys. With the arrow keys, Double Tap presses Enter and the crown sends up and down.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Die Taste unten rechts wechselt zwischen Folien, Mauspad und Pfeiltasten. Bei den Pfeiltasten drückt Double Tap die Eingabetaste, die Krone sendet hoch und runter."
           }
         }
       }
@@ -660,6 +660,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Die Verbindung ist abgerissen."
+          }
+        }
+      }
+    },
+    "Third screen of the mode switch": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dritter Bildschirm der Taste unten rechts"
           }
         }
       }

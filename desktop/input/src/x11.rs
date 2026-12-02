@@ -10,7 +10,7 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
-use crate::{button_steps, Backend, ButtonAction, InputError, Injector, Key, MouseButton, PointerTrack};
+use crate::{button_steps, Backend, ButtonAction, InputError, Injector, Key, MouseButton, PointerResyncs, PointerTrack};
 
 // Keysyms from X11/keysymdef.h.
 const XK_PRIOR: u32 = 0xff55;
@@ -119,5 +119,9 @@ impl Injector for XTestInjector {
 
     fn backend(&self) -> Backend {
         Backend::X11
+    }
+
+    fn take_resyncs(&mut self) -> PointerResyncs {
+        self.pointer.take_resyncs()
     }
 }

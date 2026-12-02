@@ -51,11 +51,12 @@ enum RemoteMode {
     /// Arrow keys around Enter, and Backspace.
     case keys
 
-    /// The mode the switch at the bottom right leads to.
-    var next: RemoteMode {
+    /// The mode the switch at the bottom right leads to. The arrow keys are a stop only
+    /// when switched on in the settings (off by default).
+    func next(keysEnabled: Bool) -> RemoteMode {
         switch self {
         case .slides: return .mouse
-        case .mouse: return .keys
+        case .mouse: return keysEnabled ? .keys : .slides
         case .keys: return .slides
         }
     }
@@ -195,9 +196,36 @@ final class RemoteCentral: NSObject, ObservableObject {
     private var pendingMove = (dx: 0.0, dy: 0.0)
     /// Pointer speed from the mouse pad's edge zone, in units per second, added every tick.
     private var edgeVelocity = (dx: 0.0, dy: 0.0)
+    private var mouseStats = MouseStats()
+
+    /// What the mouse pad did over the last few seconds, for the diagnostics log: whether
+    /// touch events and the 30 Hz timer come evenly (each frame should carry about two
+    /// touch events), and how often the radio was not ready for the next frame.
+    private struct MouseStats {
+        var since = Date()
+        var touches = 0
+        var lastTouch: Date?
+        var longestTouchGap: TimeInterval = 0
+        var touchesSinceFrame = 0
+        /// Frames sent, by how many touch events they carried: none (edge zone only), 1, 2, 3+.
+        var framesByTouches = [0, 0, 0, 0]
+        var lastTimerFire: Date?
+        var lateTimerFires = 0
+        var longestTimerGap: TimeInterval = 0
+        var busy = 0
+
+        var isEmpty: Bool {
+            touches == 0 && framesByTouches.allSatisfy { $0 == 0 }
+        }
+    }
 
     var crownEnabled: Bool {
         UserDefaults.standard.object(forKey: "crown.enabled") as? Bool ?? true
+    }
+
+    /// The arrow-key screen, off unless switched on in the settings.
+    var keysEnabled: Bool {
+        UserDefaults.standard.bool(forKey: "keys.enabled")
     }
 
     var keepAwakeEnabled: Bool {
@@ -388,7 +416,7 @@ final class RemoteCentral: NSObject, ObservableObject {
     }
 
     func cycleMode() {
-        mode = mode.next
+        mode = mode.next(keysEnabled: keysEnabled)
     }
 
     func click(_ button: MouseButton = .left) {
@@ -409,6 +437,13 @@ final class RemoteCentral: NSObject, ObservableObject {
     func move(dx: Double, dy: Double) {
         pendingMove.dx += dx
         pendingMove.dy += dy
+        let now = Date()
+        if let last = mouseStats.lastTouch, now.timeIntervalSince(last) < 0.25 {
+            mouseStats.longestTouchGap = max(mouseStats.longestTouchGap, now.timeIntervalSince(last))
+        }
+        mouseStats.lastTouch = now
+        mouseStats.touches += 1
+        mouseStats.touchesSinceFrame += 1
         startMouseTimer()
     }
 
@@ -424,8 +459,33 @@ final class RemoteCentral: NSObject, ObservableObject {
     private func startMouseTimer() {
         guard mouseTimer == nil else { return }
         mouseTimer = Timer.scheduledTimer(withTimeInterval: Timing.mouseInterval, repeats: true) { [weak self] _ in
-            self?.flushMove()
+            self?.mouseTimerFired()
         }
+    }
+
+    private func stopMouseTimer() {
+        mouseTimer?.invalidate()
+        mouseTimer = nil
+        mouseStats.lastTimerFire = nil
+    }
+
+    private func mouseTimerFired() {
+        let now = Date()
+        if let last = mouseStats.lastTimerFire {
+            let gap = now.timeIntervalSince(last)
+            mouseStats.longestTimerGap = max(mouseStats.longestTimerGap, gap)
+            if gap > 1.5 * Timing.mouseInterval {
+                mouseStats.lateTimerFires += 1
+            }
+        }
+        mouseStats.lastTimerFire = now
+        flushMove()
+    }
+
+    private func reportMouseStats() {
+        let stats = mouseStats
+        let frames = stats.framesByTouches
+        diagnostics.add("mouse pad \(Self.seconds(Date().timeIntervalSince(stats.since))): \(stats.touches) touch events (longest gap \(Int(stats.longestTouchGap * 1000)) ms), frames by touch events 0:\(frames[0]) 1:\(frames[1]) 2:\(frames[2]) 3+:\(frames[3]), timer late \(stats.lateTimerFires)× (longest gap \(Int(stats.longestTimerGap * 1000)) ms), radio busy \(stats.busy)×")
     }
 
     private func flushMove() {
@@ -435,21 +495,22 @@ final class RemoteCentral: NSObject, ObservableObject {
         let dy = pendingMove.dy.rounded(.towardZero)
         guard dx != 0 || dy != 0 else {
             if edgeVelocity.dx == 0, edgeVelocity.dy == 0 {
-                mouseTimer?.invalidate()
-                mouseTimer = nil
+                stopMouseTimer()
             }
             return
         }
         guard let active, let rx = active.rx, let session, link == .ready else {
             pendingMove = (0, 0)
             edgeVelocity = (0, 0)
-            mouseTimer?.invalidate()
-            mouseTimer = nil
+            stopMouseTimer()
             return
         }
         // Movement is the one thing sent without response: if the radio is busy, keep
         // collecting and send the sum with the next free slot.
-        guard active.peripheral.canSendWriteWithoutResponse else { return }
+        guard active.peripheral.canSendWriteWithoutResponse else {
+            mouseStats.busy += 1
+            return
+        }
         pendingMove.dx -= dx
         pendingMove.dy -= dy
         guard let frame = try? session.commandFrame(.mouseMove(dx: Int16(clamping: Int(dx)), dy: Int16(clamping: Int(dy)))) else { return }
@@ -457,6 +518,8 @@ final class RemoteCentral: NSObject, ObservableObject {
             active.peripheral.writeValue(value, for: rx, type: .withoutResponse)
         }
         lastSent = Date()
+        mouseStats.framesByTouches[min(mouseStats.touchesSinceFrame, 3)] += 1
+        mouseStats.touchesSinceFrame = 0
     }
 
     // MARK: Sending
@@ -530,8 +593,7 @@ final class RemoteCentral: NSObject, ObservableObject {
         pending.removeAll()
         pendingMove = (0, 0)
         edgeVelocity = (0, 0)
-        mouseTimer?.invalidate()
-        mouseTimer = nil
+        stopMouseTimer()
     }
 
     private func restart(_ reason: String) {
@@ -806,6 +868,12 @@ final class RemoteCentral: NSObject, ObservableObject {
         guard isPoweredOn, appIsActive else { return }
         if gap > Timing.notableTimerGap {
             diagnostics.add("timer paused for \(Self.seconds(gap)) (app suspended?), link \(link), last frame from PC \(Self.ago(lastReceived))")
+        }
+        if now.timeIntervalSince(mouseStats.since) >= 5 {
+            if !mouseStats.isEmpty {
+                reportMouseStats()
+            }
+            mouseStats = MouseStats()
         }
 
         if let pairing {

@@ -70,8 +70,8 @@ before editing. Swift language mode 5.
 
 - 2026-11-29: research, design and UI mockups agreed with the owner (shared as claude.ai
   artifacts; `docs/DESIGN.md` is the copy in the repository).
-- Current versions: watch app 0.3.1 (TestFlight), PC app 0.2.0 (`Slidecue.exe` from the
-  Desktop workflow artifacts), probe 0.2.0. `main` = `a571875` (fast-forwarded on the owner's
+- Current versions: watch app 0.3.2 (TestFlight), PC app 0.2.1 (`Slidecue.exe` from the
+  Desktop workflow artifacts), probe 0.2.1. `main` = `a571875` (fast-forwarded on the owner's
   request; `main` holds no other commits). Watch 0.2.3+ and PC 0.1.3+ belong together (old
   PC + new watch = double acceleration); the arrow keys need PC 0.2.0 (older: "too old").
 - 2026-11-30, watch 0.3.0 / PC 0.2.0 (owner: "works as far as I can tell", incl. Ubuntu
@@ -91,6 +91,15 @@ before editing. Swift language mode 5.
   Before, it took any paired PC that answered first, so with the owner's Windows PC
   "SIRIUS" and the Ubuntu PC both in range it jumped back to SIRIUS seconds after
   choosing Ubuntu, or whenever the Ubuntu link dropped. Ubuntu itself connected fine.
+- 2026-12-02, watch 0.3.2 / PC 0.2.1: the arrow-key screen is off by default (watch
+  setting "Arrow keys", `keys.enabled`; `RemoteMode.next(keysEnabled:)`). The owner reports a
+  jittery pointer (always somewhat, worse lately). Analysis with ranked causes in
+  `docs/RESEARCH.md` ("Pointer jitter"). Nothing measured yet, so no behaviour changed. Both
+  debug logs now measure it every 5 s: on the PC, the gaps between moves and how often the
+  pointer was not where our last move put it ("not yet moved" = stale `GetCursorPos`); on
+  the watch, touch events per frame, late 30 Hz timer fires and "radio busy". Next: the owner
+  sends a log; then likely a PC jitter buffer, per-touch sending, smoother gain, and an
+  anti-replay window if "command refused: Replay" shows up.
 - Arrow-key mode (watch 0.3.0): third mode via the bottom-right switch (slides → mouse →
   keys), up/down/left/right around Enter, Backspace bottom left, Double Tap = Enter, crown =
   up/down. Protocol: `Key` command `03` (fixtures updated).

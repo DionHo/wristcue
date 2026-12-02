@@ -31,6 +31,8 @@ const LOG_LENGTH: usize = 8;
 const NOTABLE_GAP: Duration = Duration::from_secs(12);
 /// A controller loop that comes back this late means the PC was asleep or frozen.
 const NOTABLE_PAUSE: Duration = Duration::from_secs(3);
+/// Pointer moves closer together than this belong to one stroke on the mouse pad.
+const MOVES_IN_A_ROW: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BleState {
@@ -131,6 +133,11 @@ struct Client {
     last_seen: Instant,
     /// Pointer moves since the last debug log line about them.
     moves: u32,
+    /// When the last pointer move came, and the gaps between moves in a row since the last
+    /// debug log line (ms): each move is carried out as it comes, so uneven gaps are uneven
+    /// pointer motion.
+    last_move: Option<Instant>,
+    move_gaps: Vec<u32>,
 }
 
 pub fn spawn(config: Config, shared: Arc<Mutex<UiState>>, commands: Receiver<UiCommand>, wake: Box<dyn Fn() + Send>) -> JoinHandle<()> {
@@ -449,6 +456,8 @@ impl Controller {
                         state: ClientState::Idle,
                         last_seen: Instant::now(),
                         moves: 0,
+                        last_move: None,
+                        move_gaps: Vec::new(),
                     }
                 });
                 let gap = entry.last_seen.elapsed();
@@ -591,6 +600,11 @@ impl Controller {
                     Ok((counter, Command::MouseMove { dx, dy })) => {
                         if let Some(client) = self.clients.get_mut(client_id) {
                             client.moves += 1;
+                            let now = Instant::now();
+                            if let Some(gap) = client.last_move.map(|last| now - last).filter(|gap| *gap < MOVES_IN_A_ROW) {
+                                client.move_gaps.push(gap.as_millis() as u32);
+                            }
+                            client.last_move = Some(now);
                         }
                         if let Some(status) = self.execute(Command::MouseMove { dx, dy }) {
                             self.trace(format!("{}: #{counter} pointer move: {status:?}", short_id(Some(client_id))));
@@ -744,10 +758,21 @@ impl Controller {
         }
         if self.debug_log.is_some() && self.last_moves_line.elapsed() > Duration::from_secs(5) {
             self.last_moves_line = Instant::now();
-            let counts: Vec<(ClientId, u32)> =
-                self.clients.iter_mut().filter(|(_, c)| c.moves > 0).map(|(id, c)| (id.clone(), std::mem::take(&mut c.moves))).collect();
-            for (id, moves) in counts {
-                self.trace(format!("{}: {moves} pointer moves", short_id(Some(&id))));
+            let counts: Vec<(ClientId, u32, Vec<u32>)> = self
+                .clients
+                .iter_mut()
+                .filter(|(_, c)| c.moves > 0)
+                .map(|(id, c)| (id.clone(), std::mem::take(&mut c.moves), std::mem::take(&mut c.move_gaps)))
+                .collect();
+            let resyncs = self.injector.as_mut().map(|i| i.take_resyncs()).unwrap_or_default();
+            for (id, moves, gaps) in counts {
+                self.trace(format!(
+                    "{}: {moves} pointer moves{}; pointer not where the last move put it: {} × not yet moved, {} × elsewhere",
+                    short_id(Some(&id)),
+                    gap_summary(gaps),
+                    resyncs.stale,
+                    resyncs.other
+                ));
             }
         }
         let silent: Vec<ClientId> = self.clients.iter().filter(|(_, c)| c.last_seen.elapsed() >= CLIENT_TIMEOUT).map(|(id, _)| id.clone()).collect();
@@ -818,6 +843,25 @@ impl Controller {
 }
 
 /// What a frame from the watch is, for the debug log (commands are logged once opened).
+/// The gaps between pointer moves in a row, for the debug log. The watch sends at most every
+/// 33 ms; under 10 ms means two came in one go, over 50 ms that a slot was missed.
+fn gap_summary(mut gaps: Vec<u32>) -> String {
+    if gaps.is_empty() {
+        return String::new();
+    }
+    gaps.sort_unstable();
+    let at = |q: f64| gaps[((gaps.len() - 1) as f64 * q).round() as usize];
+    let bunched = gaps.iter().filter(|&&g| g < 10).count();
+    let late = gaps.iter().filter(|&&g| g > 50).count();
+    format!(
+        ", gaps between them in ms: 10 % ≤ {}, median {}, 90 % ≤ {}, longest {}, {bunched} × under 10, {late} × over 50",
+        at(0.1),
+        at(0.5),
+        at(0.9),
+        gaps[gaps.len() - 1]
+    )
+}
+
 fn frame_name(frame: &WatchFrame) -> &'static str {
     match frame {
         WatchFrame::PairHello { .. } => "pair hello",
@@ -838,4 +882,20 @@ fn short_id(client: Option<&str>) -> String {
 /// Local wall-clock time for the activity log.
 fn clock() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gap_summary;
+
+    #[test]
+    fn gap_summary_reads_percentiles() {
+        assert_eq!(gap_summary(Vec::new()), "");
+        let mut gaps = vec![33; 16];
+        gaps.extend([2, 3, 64, 120]);
+        assert_eq!(
+            gap_summary(gaps),
+            ", gaps between them in ms: 10 % ≤ 33, median 33, 90 % ≤ 33, longest 120, 2 × under 10, 2 × over 50"
+        );
+    }
 }

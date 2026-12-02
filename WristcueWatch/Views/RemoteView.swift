@@ -77,11 +77,16 @@ struct RemoteView: View {
     }
 }
 
-/// The switch at the bottom right of every mode: slides → mouse pad → arrow keys → slides.
-/// It shows where it leads, in the same place on every screen, so tapping the same spot
-/// steps through the modes.
+/// The switch at the bottom right of every mode: slides → mouse pad → (arrow keys, if
+/// switched on) → slides. It shows where it leads, in the same place on every screen, so
+/// tapping the same spot steps through the modes.
 struct ModeButton: View {
     @EnvironmentObject private var remote: RemoteCentral
+    @AppStorage("keys.enabled") private var keysEnabled = false
+
+    private var destination: RemoteMode {
+        remote.mode.next(keysEnabled: keysEnabled)
+    }
 
     var body: some View {
         Button {
@@ -91,12 +96,12 @@ struct ModeButton: View {
                 .font(.title3)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(PadButtonStyle(fill: fill, foreground: remote.mode.next == .slides ? .accentColor : .primary))
+        .buttonStyle(PadButtonStyle(fill: fill, foreground: destination == .slides ? .accentColor : .primary))
         .accessibilityLabel(label)
     }
 
     private var symbol: String {
-        switch remote.mode.next {
+        switch destination {
         case .slides: return "rectangle.on.rectangle"
         case .mouse: return "cursorarrow.rays"
         case .keys: return "dpad"
@@ -104,11 +109,11 @@ struct ModeButton: View {
     }
 
     private var fill: Color {
-        remote.mode.next == .slides ? Color.accentColor.opacity(0.22) : Color.gray.opacity(0.3)
+        destination == .slides ? Color.accentColor.opacity(0.22) : Color.gray.opacity(0.3)
     }
 
     private var label: LocalizedStringKey {
-        switch remote.mode.next {
+        switch destination {
         case .slides: return "Back to slides"
         case .mouse: return "Mouse pad"
         case .keys: return "Arrow keys"

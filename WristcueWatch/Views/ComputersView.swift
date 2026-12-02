@@ -6,6 +6,7 @@ struct ComputersView: View {
     @Binding var path: [Route]
     @AppStorage("crown.enabled") private var crownEnabled = true
     @AppStorage("runtime.enabled") private var keepAwake = true
+    @AppStorage("keys.enabled") private var keysEnabled = false
 
     var body: some View {
         List {
@@ -55,6 +56,20 @@ struct ComputersView: View {
                         Text("Up/down with the arrow keys")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: $keysEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Arrow keys")
+                        Text("Third screen of the mode switch")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: keysEnabled) { _, enabled in
+                    // Don't come back from the settings to a screen that was just switched off.
+                    if !enabled, remote.mode == .keys {
+                        remote.mode = .slides
                     }
                 }
                 Toggle(isOn: $keepAwake) {
@@ -119,7 +134,7 @@ struct TipsView: View {
                     .font(.footnote)
                 Text("Arrow keys")
                     .font(.headline)
-                Text("The button at the bottom right steps through slides, mouse pad and arrow keys. With the arrow keys, Double Tap presses Enter and the crown sends up and down.")
+                Text("Switch them on in the settings: the button at the bottom right then steps through slides, mouse pad and arrow keys. With the arrow keys, Double Tap presses Enter and the crown sends up and down.")
                     .font(.footnote)
             }
             .padding(.horizontal, 4)

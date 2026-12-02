@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
-use crate::{button_steps, normalise, Backend, ButtonAction, InputError, Injector, Key, MouseButton, PointerTrack};
+use crate::{button_steps, normalise, Backend, ButtonAction, InputError, Injector, Key, MouseButton, PointerResyncs, PointerTrack};
 
 const WHEEL_DELTA: i32 = 120;
 
@@ -170,5 +170,9 @@ impl Injector for SendInputInjector {
 
     fn backend(&self) -> Backend {
         Backend::SendInput
+    }
+
+    fn take_resyncs(&mut self) -> PointerResyncs {
+        self.pointer.take_resyncs()
     }
 }

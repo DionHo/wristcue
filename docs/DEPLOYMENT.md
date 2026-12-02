@@ -184,6 +184,7 @@ dort beim Anmelden „Ubuntu on Xorg“ wählen.
 | Uhr: „Der PC kennt diese Uhr nicht mehr.“ | Am PC entkoppelt; neu koppeln. |
 | Uhr brummt länger nach *Weiter* | Der PC hat nicht geantwortet; Uhr zeigt unter PCs › Diagnose, was passiert ist (Screenshot hilft). |
 | Uhr: „Das PC-Programm ist für diesen Befehl zu alt“ bei den Pfeiltasten | PC-Programm 0.2.0 oder neuer nehmen. |
+| Uhr: keine Pfeiltasten | Ab Uhr-App 0.3.2 aus; einschalten unter PCs › Einstellungen › *Pfeiltasten*. |
 
 ### Verbindungsabbrüche aufzeichnen (Debug-Protokoll)
 
@@ -203,3 +204,11 @@ ist abgerissen (Abstand, Körper dazwischen, WLAN-Störungen auf 2,4 GHz). `CBEr
 closed the connection“ heißt, Windows hat getrennt. „timer paused … (app suspended?)“ heißt,
 watchOS hat die App angehalten. „no answer from PC“ heißt, der PC hat 25 s lang nicht
 geantwortet.
+
+**Ruckelnder Mauszeiger** (ab Uhr 0.3.2 / PC 0.2.1): Debug-Protokoll an, etwa eine Minute
+das Mauspad benutzen (langsame und schnelle Striche, nicht am Rand), Datei schicken. Alle
+5 s steht dort eine Zeile vom PC („pointer moves, gaps between them …“: wie gleichmäßig die
+Bewegungen ankommen, und wie oft der Zeiger nicht da stand, wo ihn die letzte Bewegung
+hingesetzt hat) und eine von der Uhr („mouse pad …“: Touch-Ereignisse pro Paket, verspäteter
+Takt, Funk belegt). Zum Vergleich gern einmal mit und einmal ohne Debug-Protokoll fühlen: Die
+Protokollzeilen der Uhr belegen selbst etwas Funkzeit.

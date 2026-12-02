@@ -122,6 +122,22 @@ pub trait Injector: Send {
     /// Wheel steps; positive scrolls up (away from the user).
     fn scroll(&mut self, steps: i32) -> Result<(), InputError>;
     fn backend(&self) -> Backend;
+    /// How often a pointer move did not start where the previous one ended, since the last
+    /// call (for the debug log). Backends that move relatively never resync.
+    fn take_resyncs(&mut self) -> PointerResyncs {
+        PointerResyncs::default()
+    }
+}
+
+/// Pointer moves that did not start where the previous one ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PointerResyncs {
+    /// The system still reported the position from before our previous move: it had not
+    /// carried that move out yet, so the new one started from there and the previous step
+    /// was lost.
+    pub stale: u32,
+    /// The pointer was somewhere else: the real mouse moved, or something held it back.
+    pub other: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -170,6 +186,9 @@ pub fn open(options: OpenOptions) -> Result<Opened, InputError> {
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) struct PointerTrack {
     last: Option<(i32, i32)>,
+    /// Where the previous move started.
+    before: Option<(i32, i32)>,
+    resyncs: PointerResyncs,
 }
 
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
@@ -177,13 +196,27 @@ impl PointerTrack {
     /// Where a move by (dx, dy) from `current` ends, kept inside `bounds`
     /// (left, top, right, bottom, inclusive).
     pub(crate) fn step(&mut self, current: (i32, i32), dx: i32, dy: i32, bounds: (i32, i32, i32, i32)) -> (i32, i32) {
+        let near = |p: (i32, i32)| (p.0 - current.0).abs() <= 1 && (p.1 - current.1).abs() <= 1;
         let from = match self.last {
-            Some((x, y)) if (x - current.0).abs() <= 1 && (y - current.1).abs() <= 1 => (x, y),
-            _ => current,
+            Some(last) if near(last) => last,
+            Some(_) => {
+                if self.before.is_some_and(near) {
+                    self.resyncs.stale += 1;
+                } else {
+                    self.resyncs.other += 1;
+                }
+                current
+            }
+            None => current,
         };
         let to = ((from.0 + dx).clamp(bounds.0, bounds.2), (from.1 + dy).clamp(bounds.1, bounds.3));
+        self.before = Some(from);
         self.last = Some(to);
         to
+    }
+
+    pub(crate) fn take_resyncs(&mut self) -> PointerResyncs {
+        std::mem::take(&mut self.resyncs)
     }
 }
 
@@ -238,5 +271,11 @@ mod tests {
         // The real mouse moved: start from there.
         assert_eq!(track.step((500, 300), 5, 0, bounds), (505, 300));
         assert_eq!(track.step((505, 300), 5000, -5000, bounds), (1919, 0));
+        assert_eq!(track.take_resyncs(), PointerResyncs { stale: 0, other: 1 });
+        // The system had not carried out the last move yet.
+        assert_eq!(track.step((1919, 0), -10, 10, bounds), (1909, 10));
+        assert_eq!(track.step((1919, 0), -10, 10, bounds), (1909, 10));
+        assert_eq!(track.take_resyncs(), PointerResyncs { stale: 1, other: 0 });
+        assert_eq!(track.take_resyncs(), PointerResyncs::default());
     }
 }

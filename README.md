@@ -9,8 +9,8 @@ without the iPhone in between and without admin rights on the PC.
 
 - **Watch app** (watchOS 26+): a big *Next* button (also Double Tap and the Digital Crown),
   *Back*, and a mouse pad that works like a touchpad: drag, tap to click, tap-and-hold to
-  drag, right-click button, crown to scroll. A third mode has arrow keys around Enter, and
-  Backspace. A tap on your wrist confirms each slide change.
+  drag, right-click button, crown to scroll. An optional third mode (switched on in the
+  settings) has arrow keys around Enter, and Backspace. A tap on your wrist confirms each slide change.
 - **PC program** (Windows 10/11, Ubuntu 24.04): one portable file, no installer, no service,
   no driver. It advertises a Bluetooth LE service, checks every command from the watch and
   turns it into Page Down/Up or pointer input (SendInput, the Wayland RemoteDesktop portal,
